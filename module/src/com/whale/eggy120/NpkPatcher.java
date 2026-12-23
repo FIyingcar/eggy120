@@ -1,0 +1,568 @@
+package com.whale.eggy120;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+
+/**
+ * 蛋仔派对 script.npk 的 120 帧补丁引擎（纯 Java，可直接在 PC 上跑，也可在 Android 模块内跑）。
+ *
+ * 做三件事实：
+ *  1) RenderManager(1674.pyc)：__init__ 里 _high_fps_120 = True；类体 ALLOW_120_NON_PC = True；
+ *     _refresh_fps_set 去掉 force 早退。
+ *  2) GameSettingHelper(6152.pyc)：设置页帧率「高」选项改为「120帧」（value 1->2，文案 key 换成 UI_SETTING_FPS_MODE_120）。
+ *  3) 其余条目不碰；补丁后条目长度保持不变（与索引表完全一致，不改 NPK 索引）。
+ */
+final class NpkPatcher {
+
+    static final class Result {
+        boolean changed;
+        boolean foundRender, foundSetting;
+        boolean renderOk, settingOk;
+        String note = "";
+    }
+
+    private static final byte[] S_HIGH = "UI_SETTING_FPS_MODE_HIGH".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] S_120 = "UI_SETTING_FPS_MODE_120".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] K_RENDER = "_high_fps_120".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] K_SETTING = "UI_SETTING_FPS_MODE_HIGH".getBytes(StandardCharsets.US_ASCII);
+
+    // ---------------------------------------------------------------- byte helpers
+
+    static int le32(byte[] b, int o) {
+        return (b[o] & 0xFF) | ((b[o + 1] & 0xFF) << 8) | ((b[o + 2] & 0xFF) << 16) | ((b[o + 3] & 0xFF) << 24);
+    }
+
+    static int le16(byte[] b, int o) {
+        return (b[o] & 0xFF) | ((b[o + 1] & 0xFF) << 8);
+    }
+
+    static int indexOf(byte[] hay, byte[] needle, int from) {
+        int n = hay.length, m = needle.length;
+        if (m == 0) return from;
+        byte first = needle[0];
+        for (int i = from; i + m <= n; i++) {
+            if (hay[i] != first) continue;
+            int j = 1;
+            while (j < m && hay[i + j] == needle[j]) j++;
+            if (j == m) return i;
+        }
+        return -1;
+    }
+
+    static int indexOfRange(byte[] hay, byte[] needle, int from, int to) {
+        int m = needle.length;
+        if (m == 0) return from;
+        byte first = needle[0];
+        int end = Math.min(to, hay.length) - m;
+        for (int i = from; i <= end; i++) {
+            if (hay[i] != first) continue;
+            int j = 1;
+            while (j < m && hay[i + j] == needle[j]) j++;
+            if (j == m) return i;
+        }
+        return -1;
+    }
+
+    static boolean contains(byte[] hay, byte[] needle) {
+        return indexOf(hay, needle, 0) >= 0;
+    }
+
+    // ---------------------------------------------------------------- codec
+
+    static byte[] rev(byte[] s) {
+        int n = s.length;
+        byte[] o = new byte[n];
+        for (int i = 0; i < n; i++) {
+            int v = s[i] & 0xFF;
+            if (i < 128) v ^= 154;
+            o[n - 1 - i] = (byte) v;
+        }
+        return o;
+    }
+
+    static byte[] revInv(byte[] s) {
+        int n = s.length;
+        byte[] o = new byte[n];
+        for (int i = 0; i < n; i++) {
+            int v = s[n - 1 - i] & 0xFF;
+            if (i < 128) v ^= 154;
+            o[i] = (byte) v;
+        }
+        return o;
+    }
+
+    static byte[] inflate(byte[] z, int hint) {
+        Inflater inf = new Inflater();
+        inf.setInput(z);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.max(hint, 4096));
+        byte[] buf = new byte[16384];
+        try {
+            while (!inf.finished()) {
+                int n = inf.inflate(buf);
+                if (n == 0) {
+                    if (inf.needsInput() || inf.needsDictionary()) break;
+                }
+                bos.write(buf, 0, n);
+            }
+        } catch (DataFormatException e) {
+            // fall through: return what we have
+        } finally {
+            inf.end();
+        }
+        return bos.toByteArray();
+    }
+
+    static byte[] deflate(byte[] in, int level) {
+        Deflater def = new Deflater(level);
+        def.setInput(in);
+        def.finish();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.max(in.length / 2, 1024));
+        byte[] buf = new byte[16384];
+        while (!def.finished()) {
+            int n = def.deflate(buf);
+            if (n > 0) bos.write(buf, 0, n);
+        }
+        def.end();
+        return bos.toByteArray();
+    }
+
+    /** pyc 解密：条目数据 -> pyc 明文 */
+    static byte[] decodeEntry(byte[] raw, int origHint) {
+        byte[] z = Rotor.dec().decrypt(raw);
+        byte[] inner = inflate(z, origHint);
+        return rev(inner);
+    }
+
+    /** pyc 加密：返回 <= maxLen 的条目数据（尾部补 0），超长返回 null */
+    static byte[] encodeEntry(byte[] pyc, int maxLen) {
+        byte[] inner = revInv(pyc);
+        byte[] z = deflate(inner, 9);
+        if (z.length > maxLen) {
+            // 试其它压缩级别/策略
+            int[] levels = {9, 8, 7, 6};
+            int[] strategies = {Deflater.DEFAULT_STRATEGY, Deflater.FILTERED, Deflater.HUFFMAN_ONLY};
+            for (int lv : levels) {
+                for (int st : strategies) {
+                    Deflater def = new Deflater(lv);
+                    def.setStrategy(st);
+                    def.setInput(inner);
+                    def.finish();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream(inner.length / 2);
+                    byte[] buf = new byte[16384];
+                    while (!def.finished()) {
+                        int n = def.deflate(buf);
+                        if (n > 0) bos.write(buf, 0, n);
+                    }
+                    def.end();
+                    byte[] cand = bos.toByteArray();
+                    if (cand.length <= maxLen && cand.length < z.length) z = cand;
+                    if (z.length <= maxLen) break;
+                }
+                if (z.length <= maxLen) break;
+            }
+        }
+        if (z.length > maxLen) { System.out.println("deflate too long: " + z.length + " > " + maxLen); return null; }
+        byte[] padded = Arrays.copyOf(z, maxLen);
+        return Rotor.enc().encrypt(padded);
+    }
+
+    /** 压缩超长时，清空根 code object 的 lnotab（行号表，不影响执行）再压缩 */
+    static byte[] trimLnotab(byte[] pyc) {
+        Marshal.CodeObj root;
+        try {
+            root = Marshal.parse(pyc);
+        } catch (Exception e) {
+            return null;
+        }
+        if (root.lnotabDataStart < 5 || root.lnotabLen <= 0) return null;
+        int end = root.lnotabDataStart;
+        byte[] out = Arrays.copyOf(pyc, end);
+        out[end - 4] = 0;
+        out[end - 3] = 0;
+        out[end - 2] = 0;
+        out[end - 1] = 0;
+        return out;
+    }
+
+    static byte[] encodeWithTrim(byte[] pyc, int maxLen) {
+        byte[] enc = encodeEntry(pyc, maxLen);
+        if (enc != null) return enc;
+        byte[] t = trimLnotab(pyc);
+        if (t != null) {
+            enc = encodeEntry(t, maxLen);
+            if (enc != null) return enc;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- pyc patch helpers
+
+    private static String s(byte[] b) {
+        return b == null ? "" : new String(b, StandardCharsets.ISO_8859_1);
+    }
+
+    private static int nameIdx(Marshal.CodeObj c, String name) {
+        for (int i = 0; i < c.names.size(); i++) {
+            if (s(c.names.get(i)).equals(name)) return i;
+        }
+        return -1;
+    }
+
+    private static void collect(Object o, List<Marshal.CodeObj> out) {
+        if (o instanceof Marshal.CodeObj) {
+            Marshal.CodeObj c = (Marshal.CodeObj) o;
+            out.add(c);
+            for (Object k : c.consts) collect(k, out);
+        } else if (o instanceof Marshal.TupleObj) {
+            for (Object k : ((Marshal.TupleObj) o).items) collect(k, out);
+        } else if (o instanceof List) {
+            for (Object k : (List<?>) o) collect(k, out);
+        }
+    }
+
+    // ---------------------------------------------------------------- patch: RenderManager
+
+    static boolean patchRender(byte[] pyc, Result r) {
+        Marshal.CodeObj root;
+        try {
+            root = Marshal.parse(pyc);
+        } catch (Exception e) {
+            r.note += "render parse err:" + e;
+            return false;
+        }
+        List<Marshal.CodeObj> all = new ArrayList<>();
+        collect(root, all);
+
+        Marshal.CodeObj init = null, cls = null, refresh = null;
+        for (Marshal.CodeObj c : all) {
+            String nm = s(c.name);
+            if ("__init__".equals(nm) && nameIdx(c, "_high_fps_120") >= 0) init = c;
+            else if ("RenderManager".equals(nm)) cls = c;
+            else if ("_refresh_fps_set".equals(nm)) refresh = c;
+        }
+        if (init == null || cls == null || refresh == null) {
+            r.note += "render: missing fn(init=" + (init != null) + ",cls=" + (cls != null) + ",refresh=" + (refresh != null) + ")";
+            return false;
+        }
+        boolean ok = true;
+
+        // P1: __init__ 里 self._high_fps_120 = False -> True
+        int fi = nameIdx(init, "False"), ti = nameIdx(init, "True"), hi = nameIdx(init, "_high_fps_120");
+        if (fi < 0 || ti < 0 || hi < 0 || init.codeStart < 0) {
+            r.note += "render: init names missing";
+            ok = false;
+        } else {
+            byte[] oldP = {0x6d, (byte) fi, (byte) (fi >> 8), (byte) 0x83, 0, 0, (byte) 0xa7, (byte) hi, (byte) (hi >> 8)};
+            byte[] newP = {0x6d, (byte) ti, (byte) (ti >> 8), (byte) 0x83, 0, 0, (byte) 0xa7, (byte) hi, (byte) (hi >> 8)};
+            int p1 = indexOfRange(pyc, oldP, init.codeStart, init.codeStart + init.code.length);
+            if (p1 >= 0) {
+                System.arraycopy(newP, 0, pyc, p1, newP.length);
+            } else if (indexOfRange(pyc, newP, init.codeStart, init.codeStart + init.code.length) < 0) {
+                r.note += "render: P1 pattern not found";
+                ok = false;
+            }
+        }
+
+        // P2: RenderManager.ALLOW_120_NON_PC = False -> True
+        int fi2 = nameIdx(cls, "False"), ti2 = nameIdx(cls, "True"), ai = nameIdx(cls, "ALLOW_120_NON_PC");
+        if (fi2 < 0 || ti2 < 0 || ai < 0 || cls.codeStart < 0) {
+            r.note += "render: cls names missing";
+            ok = false;
+        } else {
+            byte[] oldP = {(byte) 0xae, (byte) fi2, (byte) (fi2 >> 8), (byte) 0xaa, (byte) ai, (byte) (ai >> 8)};
+            byte[] newP = {(byte) 0xae, (byte) ti2, (byte) (ti2 >> 8), (byte) 0xaa, (byte) ai, (byte) (ai >> 8)};
+            int p2 = indexOfRange(pyc, oldP, cls.codeStart, cls.codeStart + cls.code.length);
+            if (p2 >= 0) {
+                System.arraycopy(newP, 0, pyc, p2, newP.length);
+            } else if (indexOfRange(pyc, newP, cls.codeStart, cls.codeStart + cls.code.length) < 0) {
+                r.note += "render: P2 pattern not found";
+                ok = false;
+            }
+        }
+
+        // P8: _refresh_fps_set 去掉早退 return None（2c 85 xx xx 8e 00 00 -> 2c 85 xx xx a1 00 00）
+        {
+            int base = refresh.codeStart, len = refresh.code.length;
+            int found = 0;
+            if (base >= 0) {
+                for (int i = base; i + 6 < base + len; i++) {
+                    if (pyc[i] == 0x2c && pyc[i + 1] == (byte) 0x85 && pyc[i + 4] == (byte) 0x8e
+                            && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
+                        pyc[i + 4] = (byte) 0xa1;
+                        found++;
+                        break; // 只改第一处（_refresh_fps_set 开头 force 早退），第二处是 else 分支里的，不动
+                    }
+                }
+                if (found == 0) {
+                    for (int i = base; i + 6 < base + len; i++) {
+                        if (pyc[i] == 0x2c && pyc[i + 1] == (byte) 0x85 && pyc[i + 4] == (byte) 0xa1
+                                && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
+                            found++;
+                        }
+                    }
+                }
+            }
+            if (found == 0) {
+                r.note += "render: P8 pattern not found";
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    // ---------------------------------------------------------------- patch: GameSettingHelper UI
+
+    /** 返回新的 pyc（可能已扩大）；不需要改动时返回原数组 */
+    static byte[] patchSetting(byte[] pyc, Result r) {
+        Marshal.CodeObj root;
+        try {
+            root = Marshal.parse(pyc);
+        } catch (Exception e) {
+            r.note += "setting parse err:" + e;
+            return null;
+        }
+        List<Object> consts = root.consts;
+        // 已打：consts 里已有 UI_SETTING_FPS_MODE_120
+        if (constStrIdx(consts, S_120) >= 0) {
+            r.note += "setting: already patched";
+            return pyc;
+        }
+        int hIdx = constStrIdx(consts, S_HIGH);
+        if (hIdx < 0) {
+            r.note += "setting: HIGH const not found";
+            return null;
+        }
+        List<Integer> v1cands = new ArrayList<>();
+        for (int i = 0; i < consts.size(); i++) {
+            Object o = consts.get(i);
+            if (o instanceof Integer && ((Integer) o) == 1) v1cands.add(i);
+        }
+        if (v1cands.isEmpty()) {
+            r.note += "setting: value 1 const not found";
+            return null;
+        }
+        int v2 = constIntIdx(consts, 2);
+        if (v2 < 0) {
+            r.note += "setting: value 2 const not found";
+            return null;
+        }
+
+        byte[] code = root.code;
+        // pattern: a2 <v1> ae <any2> a2 <hIdx> 92 01 00 64 02 00
+        int pos = -1;
+        int v1 = -1;
+        outer:
+        for (int cand : v1cands) {
+            byte[] pat = {
+                    (byte) 0xa2, (byte) cand, (byte) (cand >> 8),
+                    (byte) 0xae, 0, 0,
+                    (byte) 0xa2, (byte) hIdx, (byte) (hIdx >> 8),
+                    (byte) 0x92, 0x01, 0x00, (byte) 0x64, 0x02, 0x00
+            };
+            for (int i = 0; i + pat.length <= code.length; i++) {
+                boolean match = true;
+                for (int k = 0; k < pat.length; k++) {
+                    if (k == 3 || k == 4 || k == 5) continue; // ae <name> 通配
+                    if (code[i + k] != pat[k]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    pos = i;
+                    v1 = cand;
+                    break outer;
+                }
+            }
+        }
+        if (pos < 0) {
+            r.note += "setting: FPS_MODE option pattern not found";
+            return null;
+        }
+
+        // 追加常量：consts tuple 末尾加 's' len UI_SETTING_FPS_MODE_120
+        int cs = root.constsStart, ce = root.constsEnd;
+        if (cs < 0 || ce <= 0) {
+            r.note += "setting: consts pos unknown";
+            return null;
+        }
+        int cnt = le32(pyc, cs + 1);
+        int newStrIdx = cnt;
+        byte[] elem = new byte[5 + S_120.length];
+        elem[0] = 's';
+        elem[1] = (byte) S_120.length;
+        elem[2] = (byte) (S_120.length >> 8);
+        elem[3] = (byte) (S_120.length >> 16);
+        elem[4] = (byte) (S_120.length >> 24);
+        System.arraycopy(S_120, 0, elem, 5, S_120.length);
+
+        byte[] out = new byte[pyc.length + elem.length];
+        System.arraycopy(pyc, 0, out, 0, ce);
+        System.arraycopy(elem, 0, out, ce, elem.length);
+        System.arraycopy(pyc, ce, out, ce + elem.length, pyc.length - ce);
+        // 更新 consts count
+        out[cs + 1] = (byte) (cnt + 1);
+        out[cs + 2] = (byte) ((cnt + 1) >> 8);
+        out[cs + 3] = (byte) ((cnt + 1) >> 16);
+        out[cs + 4] = (byte) ((cnt + 1) >> 24);
+        // 修改 code 里的引用（code 段在 consts 之前，位置不变）
+        int base = root.codeStart;
+        if (base < 0) {
+            r.note += "setting: codeStart unknown";
+            return null;
+        }
+        out[base + pos + 1] = (byte) v2;
+        out[base + pos + 2] = (byte) (v2 >> 8);
+        out[base + pos + 7] = (byte) newStrIdx;
+        out[base + pos + 8] = (byte) (newStrIdx >> 8);
+        return out;
+    }
+
+    private static int constStrIdx(List<Object> consts, byte[] val) {
+        for (int i = 0; i < consts.size(); i++) {
+            Object o = consts.get(i);
+            if (o instanceof byte[] && Arrays.equals((byte[]) o, val)) return i;
+        }
+        return -1;
+    }
+
+    private static int constIntIdx(List<Object> consts, int val) {
+        for (int i = 0; i < consts.size(); i++) {
+            Object o = consts.get(i);
+            if (o instanceof Integer && ((Integer) o) == val) return i;
+        }
+        return -1;
+    }
+
+    // ---------------------------------------------------------------- main flow
+
+    static Result patchFile(File f, boolean dryRun) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(f, "rw");
+        Result r = new Result();
+        try {
+            long flen = raf.length();
+            if (flen <= 24 || flen > Integer.MAX_VALUE) {
+                r.note = "bad file length " + flen;
+                return r;
+            }
+            byte[] d = new byte[(int) flen];
+            raf.readFully(d);
+            if (d[0] != 'N' || d[1] != 'X' || d[2] != 'P' || d[3] != 'K') {
+                // header 前 4 字节可能是别的 magic，看实际内容
+            }
+            int count = le32(d, 4);
+            int ioff = le32(d, 20);
+            if (count <= 0 || ioff <= 0 || (long) ioff + (long) count * 28 > flen) {
+                r.note = "bad npk header count=" + count + " ioff=" + ioff;
+                return r;
+            }
+            byte[] idx = Arrays.copyOfRange(d, ioff, ioff + count * 28);
+            Mode3.decryptIndex(idx, 0, idx.length);
+
+            int renderIdx = -1, renderOff = 0, renderLen = 0, renderOrig = 0;
+            int settingIdx = -1, settingOff = 0, settingLen = 0, settingOrig = 0;
+
+            for (int i = 0; i < count; i++) {
+                int e = i * 28;
+                int off = le32(idx, e + 4);
+                int ln = le32(idx, e + 8);
+                int orig = le32(idx, e + 12);
+                if (off <= 0 || ln <= 0 || (long) off + ln > flen) continue;
+                byte[] raw = Arrays.copyOfRange(d, off, off + ln);
+                byte[] pyc;
+                try {
+                    pyc = decodeEntry(raw, orig);
+                } catch (Exception ex) {
+                    continue;
+                }
+                if (renderIdx < 0 && contains(pyc, K_RENDER)) {
+                    // 进一步确认
+                    if (contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII))
+                            && contains(pyc, "get_phone_high_fps_limit".getBytes(StandardCharsets.US_ASCII))) {
+                        renderIdx = i;
+                        renderOff = off;
+                        renderLen = ln;
+                        renderOrig = orig;
+                    }
+                }
+                if (settingIdx < 0 && contains(pyc, K_SETTING)) {
+                    if (contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII))) {
+                        settingIdx = i;
+                        settingOff = off;
+                        settingLen = ln;
+                        settingOrig = orig;
+                    }
+                }
+                if (renderIdx >= 0 && settingIdx >= 0) break;
+            }
+
+            r.foundRender = renderIdx >= 0;
+            r.foundSetting = settingIdx >= 0;
+            if (!r.foundRender && !r.foundSetting) {
+                r.note += "neither target found";
+                return r;
+            }
+
+            // RenderManager
+            if (renderIdx >= 0) {
+                byte[] raw = Arrays.copyOfRange(d, renderOff, renderOff + renderLen);
+                byte[] pyc = decodeEntry(raw, renderOrig);
+                boolean ok = patchRender(pyc, r);
+                r.renderOk = ok;
+                if (ok) {
+                    byte[] enc = encodeWithTrim(pyc, renderLen);
+                    if (enc == null) {
+                        r.note += "render: re-encode too long";
+                        r.renderOk = false;
+                    } else {
+                        r.changed = true;
+                        if (!dryRun) {
+                            raf.seek(renderOff);
+                            raf.write(enc);
+                        }
+                    }
+                }
+            }
+            // GameSettingHelper
+            if (settingIdx >= 0) {
+                byte[] raw = Arrays.copyOfRange(d, settingOff, settingOff + settingLen);
+                byte[] pyc = decodeEntry(raw, settingOrig);
+                byte[] np = patchSetting(pyc, r);
+                if (np != null) {
+                    r.settingOk = true;
+                    if (np != pyc) {
+                        byte[] enc = encodeWithTrim(np, settingLen);
+                        if (enc == null) {
+                            r.note += "setting: re-encode too long";
+                            r.settingOk = false;
+                        } else {
+                            r.changed = true;
+                            if (!dryRun) {
+                                raf.seek(settingOff);
+                                raf.write(enc);
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            raf.close();
+        }
+        return r;
+    }
+
+    /** 快速判断是否已打过补丁（不写文件）：任意一个目标 pyc 已含 120 文案即可认为已打 */
+    static boolean isAlreadyPatched(byte[] fileBytes) {
+        // 简化：用文件里是否包含明文 "UI_SETTING_FPS_MODE_120"（pyc 内的常量串在压缩前不会出现在 npk 里，所以此法不可靠）
+        return false;
+    }
+}
