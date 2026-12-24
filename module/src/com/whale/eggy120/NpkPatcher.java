@@ -27,7 +27,11 @@ final class NpkPatcher {
         boolean changed;
         boolean foundRender, foundSetting;
         boolean renderOk, settingOk;
+        /** 成功定位/命中的补丁点数：P1 P2 P8 P4(设置项选项表)，满 4 个；0 表示 4 个点全没了 */
+        int foundPoints;
         String note = "";
+        /** 备份记录：元素为 {Integer 条目在文件里的偏移, byte[] 改写前的原始加密字节}；只有真正改写条目时才记录 */
+        final List<Object[]> backups = new ArrayList<>();
     }
 
     private static final byte[] S_HIGH = "UI_SETTING_FPS_MODE_HIGH".getBytes(StandardCharsets.US_ASCII);
@@ -266,7 +270,10 @@ final class NpkPatcher {
             int p1 = indexOfRange(pyc, oldP, init.codeStart, init.codeStart + init.code.length);
             if (p1 >= 0) {
                 System.arraycopy(newP, 0, pyc, p1, newP.length);
-            } else if (indexOfRange(pyc, newP, init.codeStart, init.codeStart + init.code.length) < 0) {
+                r.foundPoints++;
+            } else if (indexOfRange(pyc, newP, init.codeStart, init.codeStart + init.code.length) >= 0) {
+                r.foundPoints++; // 已打
+            } else {
                 r.note += "render: P1 pattern not found";
                 ok = false;
             }
@@ -283,13 +290,18 @@ final class NpkPatcher {
             int p2 = indexOfRange(pyc, oldP, cls.codeStart, cls.codeStart + cls.code.length);
             if (p2 >= 0) {
                 System.arraycopy(newP, 0, pyc, p2, newP.length);
-            } else if (indexOfRange(pyc, newP, cls.codeStart, cls.codeStart + cls.code.length) < 0) {
+                r.foundPoints++;
+            } else if (indexOfRange(pyc, newP, cls.codeStart, cls.codeStart + cls.code.length) >= 0) {
+                r.foundPoints++; // 已打
+            } else {
                 r.note += "render: P2 pattern not found";
                 ok = false;
             }
         }
 
-        // P8: _refresh_fps_set 去掉早退 return None（2c 85 xx xx 8e 00 00 -> 2c 85 xx xx a1 00 00）
+        // P8: _refresh_fps_set 去掉 force 早退 return None（2c 85 ?? ?? 8e 00 00 -> a1 00 00）
+        // - 旧版（59MB 包）只有低帧块一处 8e；
+        // - 新版（60.5MB 包）把高帧块那处原本的 a1 也改成了 8e，两处都要改回 a1 才和旧版补丁后形态一致。
         {
             int base = refresh.codeStart, len = refresh.code.length;
             int found = 0;
@@ -299,7 +311,6 @@ final class NpkPatcher {
                             && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
                         pyc[i + 4] = (byte) 0xa1;
                         found++;
-                        break; // 只改第一处（_refresh_fps_set 开头 force 早退），第二处是 else 分支里的，不动
                     }
                 }
                 if (found == 0) {
@@ -314,6 +325,8 @@ final class NpkPatcher {
             if (found == 0) {
                 r.note += "render: P8 pattern not found";
                 ok = false;
+            } else {
+                r.foundPoints++; // P3/P8：_refresh_fps_set 早退点
             }
         }
         return ok;
@@ -354,6 +367,7 @@ final class NpkPatcher {
                 r.note += "setting: existing 120 pair not found";
                 return null;
             }
+            r.foundPoints++; // P4：FPS_MODE 选项表
             return addHighOption(pyc, root, posEx, constIntIdx(consts, 1), hIdx, r);
         }
         List<Integer> v1cands = new ArrayList<>();
@@ -403,6 +417,7 @@ final class NpkPatcher {
             r.note += "setting: FPS_MODE option pattern not found";
             return null;
         }
+        r.foundPoints++; // P4：FPS_MODE 选项表
 
         // 追加常量：consts tuple 末尾加 's' len UI_SETTING_FPS_MODE_120
         int cs = root.constsStart, ce = root.constsEnd;
@@ -515,6 +530,50 @@ final class NpkPatcher {
 
     // ---------------------------------------------------------------- main flow
 
+    /**
+     * 守卫用的安全打补丁：先把原文件复制到同目录临时文件，在副本上打补丁，成功后 rename 覆盖原文件。
+     * 这样游戏正在读旧文件时不会读到写了一半的字节（rename 是原子替换，旧 fd 继续读旧 inode）。
+     * 失败则清理临时文件；rename 不成功时退化为原地补丁。
+     */
+    static Result patchFileSafe(File f) throws IOException {
+        File dir = f.getParentFile();
+        File tmp = new File(dir, ".eggy120_tmp");
+        try {
+            copyFile(f, tmp);
+            Result r = patchFile(tmp, false);
+            if (r.changed) {
+                if (!tmp.renameTo(f)) {
+                    // 某些文件系统不支持覆盖式 rename：退回原地写
+                    tmp.delete();
+                    return patchFile(f, false);
+                }
+                return r;
+            }
+            tmp.delete();
+            return r;
+        } catch (IOException e) {
+            try { tmp.delete(); } catch (Throwable ignored) {}
+            throw e;
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        java.io.FileInputStream in = new java.io.FileInputStream(src);
+        try {
+            java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+            try {
+                byte[] buf = new byte[1 << 20];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.getFD().sync();
+            } finally {
+                out.close();
+            }
+        } finally {
+            in.close();
+        }
+    }
+
     static Result patchFile(File f, boolean dryRun) throws IOException {
         RandomAccessFile raf = new RandomAccessFile(f, "rw");
         Result r = new Result();
@@ -586,18 +645,26 @@ final class NpkPatcher {
             if (renderIdx >= 0) {
                 byte[] raw = Arrays.copyOfRange(d, renderOff, renderOff + renderLen);
                 byte[] pyc = decodeEntry(raw, renderOrig);
+                byte[] before = pyc.clone();
                 boolean ok = patchRender(pyc, r);
                 r.renderOk = ok;
                 if (ok) {
-                    byte[] enc = encodeWithTrim(pyc, renderLen);
-                    if (enc == null) {
-                        r.note += "render: re-encode too long";
-                        r.renderOk = false;
+                    // 已经打过补丁（patchRender 没改任何字节）就别重新压缩写回：
+                    // 保持幂等，避免重复重写条目、覆盖真正的原版备份
+                    if (Arrays.equals(before, pyc)) {
+                        // no-op
                     } else {
-                        r.changed = true;
-                        if (!dryRun) {
-                            raf.seek(renderOff);
-                            raf.write(enc);
+                        byte[] enc = encodeWithTrim(pyc, renderLen);
+                        if (enc == null) {
+                            r.note += "render: re-encode too long";
+                            r.renderOk = false;
+                        } else if (!Arrays.equals(enc, raw)) {
+                            r.changed = true;
+                            r.backups.add(new Object[]{renderOff, raw});
+                            if (!dryRun) {
+                                raf.seek(renderOff);
+                                raf.write(enc);
+                            }
                         }
                     }
                 }
@@ -614,8 +681,9 @@ final class NpkPatcher {
                         if (enc == null) {
                             r.note += "setting: re-encode too long";
                             r.settingOk = false;
-                        } else {
+                        } else if (!Arrays.equals(enc, raw)) {
                             r.changed = true;
+                            r.backups.add(new Object[]{settingOff, raw});
                             if (!dryRun) {
                                 raf.seek(settingOff);
                                 raf.write(enc);

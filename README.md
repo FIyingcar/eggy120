@@ -2,8 +2,12 @@
 
 给《蛋仔派对》安卓版解锁 120 帧设置项并真正生效的小工具，做成 **LSPosed 模块**：
 游戏每次启动、在读取脚本包之前，优先尝试纯 Hook（运行时内存修改，不动文件），
-实测 Java 层没有可钩的目标，**自动回退**为给 `script.npk` 打 5 处字节码补丁。
+实测 Java 层没有可钩的目标，**自动回退**为给 `script.npk` 打字节码补丁。
 网易只要不删掉脚本里的 120 帧逻辑，游戏热更/版本更新后补丁会**自动重新适配**，不需要人工再改。
+
+任何操作之前都会先看游戏自己的运行日志（`NeoX/log.txt`）判断是否正在走资源更新流程：
+**正在更新就不碰脚本文件，等更新流程结束后再宽限 5 秒才注入**；并且更新前会先把我们改过的条目
+还原成原版（否则更新收尾 `NpkPostStage` 校验本地 npk 条目 md5 会失败，报「更新游戏资源失败」）。
 
 > 仅供学习研究使用。修改游戏文件可能违反用户协议，风险自负。
 
@@ -17,7 +21,7 @@
 |---|---|---|
 | `RenderManager.__init__` | `self._high_fps_120 = False` | `= True` |
 | `RenderManager` 类属性 | `ALLOW_120_NON_PC = False` | `= True` |
-| `RenderManager._refresh_fps_set` | `if Globals.frame_rate != -1 and not force: return`（初始化调用时 force 不为真，120 分支根本走不到） | 去掉这个早退 |
+| `RenderManager._refresh_fps_set` | 两处 `if Globals.frame_rate != -1 and not force: return` 早退（初始化调用时 force 不为真，120 分支根本走不到） | 两处 `return None` 都改成不早退（`8e` → `a1`；旧 59MB 包只有低帧块一处，新 60.5MB 包把高帧块那处也改成了 return，两处都要改才和旧版生效形态一致） |
 | 设置项 `FPS_MODE` 的选项表（`GameSettingHelper` 模块顶层） | 只有两项：`(0, 节能)`、`(1, 高)` | 在「高」前面插入 `(1, 高)`，变成三项：`(2, 120帧)`、`(1, 高)`、`(0, 节能)`；并把 `BUILD_TUPLE 2` 改成 `BUILD_TUPLE 3` |
 
 改完之后设置面板里的「帧率」会变成 **120帧 / 高 / 节能** 三项，选中 120 即
@@ -29,12 +33,48 @@
 （字节码里 `_high_fps_120` 原本没有任何地方会置 True —— 这是 PC 端/云控才走的分支。
 `True` 的索引、函数边界、常量表都在运行时从 pyc 里解析出来，所以不写死偏移。）
 
+## 更新守卫（避免「更新游戏资源失败」）
+
+改过的 `script.npk` 如果一直留着，游戏走资源更新时收尾的 `NpkPostStage` 会校验本地 npk 条目的 md5，
+对不上就报「更新游戏资源失败」（`_write_npk_item error md5 not same ...`）。所以模块在**任何操作之前**
+都先看游戏自己的运行日志 `NeoX/log.txt`，再决定要不要动手：
+
+- 读日志尾部 32KB，找**最后一条更新阶段的状态行**。更新阶段名：
+  `PPKPrepareStage / PPKPatchStage / PPKPostStage / NpkPrepareStage / NpkPatchStage / NpkPostStage /
+  DiffNpkPrepareStage / DiffNPKPatchStage / SmallPatchStage`。
+  - 状态是 `enter / jump_next / goto_stage` → **更新进行中**；
+  - 状态是 `exit` → 该阶段已结束；窗口里根本没有这些阶段 → 不在更新。
+- 判定在更新中时：
+  1. 若当前 `script.npk` 正是我们打的补丁版（缓存命中），先把被改的两个条目按 `.eggy120_orig`
+     备份**原地还原**（条目级备份，只 76KB；文件大小/偏移/权限/其它字节都不变）；
+  2. 等更新结束：每 2 秒轮询一次日志，更新流程结束后**再宽限 5 秒**（期间又开始更新就继续等），
+     确认彻底结束了才注入补丁。
+- 启动时就在更新：不能在进程早期阻塞游戏（会把更新流程卡死），改为起后台线程 defer，等结束 +5 秒再注入。
+- 注入成功后写 `.eggy120_cache`（`v3 <lastModified> <length>`），之后启动直接跳过；
+  守卫每 20 秒看一次：日志显示更新 → 同上等结束后再注入；文件戳变了（热更换了新包）→ 等 1.2 秒写稳后重打；
+  4 个补丁点全找不到 → 自刎归天（不写任何东西，守卫线程退出）。
+- 补丁是幂等的：对已打过的包重跑一次是零改动（不会反复重写、也不会污染 `.eggy120_orig` 备份）。
+
+真机实测时间线（模拟热更 / 模拟更新中启动）：
+
+```
+18:22:06  用原版 script.npk 覆盖（模拟热更换包）
+18:22:14  guard: script.npk changed -> repatch
+18:22:17  guard: changed=true ... foundPoints=4 note=setting: 3 options   （自动重打）
+
+18:22:56  启动，日志尾部为 NpkPostStage enter（模拟更新中）
+          startup: update pipeline active -> defer injection (wait finish +5s)
+          hold: restored original entries before update, ok=true          （还原回原版，sha1 一致）
+18:23:07  日志回到常规启动阶段 → deferred: update finished +5s grace -> inject
+18:23:12  deferred: changed=true ... foundPoints=4 note=setting: 3 options（注入完成）
+```
+
 ## 目录
 
 ```
 module/                     LSPosed 模块（源码 + 构建脚本）
   src/com/whale/eggy120/
-    XposedEntry.java        LSPosed 入口：handleLoadPackage 里先试纯 Hook，失败回退同步打补丁（带 mtime 缓存）
+    XposedEntry.java        LSPosed 入口：Hook 探测 → 日志判断更新（等结束+5s）→ 补丁/还原备份 → 20 秒守卫
     HookBridge.java         纯 Hook 探测：Java 层有没有可钩的帧率/设置逻辑（当前版本没有，见下文）
     NpkPatcher.java         补丁引擎：NPK 解析/写入、pyc 定位、5 处补丁、三项选项表插入
     Marshal.java            pyc（marshal 流）解析器
@@ -56,8 +96,9 @@ dist/eggy120.apk            构建好的模块
 2. 安装 `dist/eggy120.apk`。
 3. 在 LSPosed 管理器里启用「Eggy120」，作用域勾选「蛋仔派对」（`com.netease.party`）。
    （也可以用命令行：`lspctl module enable --user=0 com.whale.eggy120 && lspctl scope add --user=0 com.whale.eggy120 com.netease.party`）
-4. 重新打开游戏。第一次启动模块会在进程早期同步重写 `script.npk`（约 5 秒，之后有缓存不再重复），
+4. 重新打开游戏。第一次启动模块会在进程早期同步重写 `script.npk`（约 3~5 秒，之后有缓存不再重复），
    进游戏后到 设置 → 界面 → 帧率，应能看到「120帧 / 高 / 节能」三项。
+   同目录会多两个小文件：`.eggy120_cache`（状态戳）与 `.eggy120_orig`（被改条目的原字节备份，76KB）。
    旧版本模块打过两项表的包不用还原，新版会自动做「补第三项」迁移（缓存带版本号，旧缓存自动失效）。
 5. 游戏热更后 `script.npk` 变了（lastModified/大小变化），下次启动模块会自动重新打补丁；
    如果网易把 120 帧相关逻辑删掉/大改，模块会在 LSPosed 日志里打 `eggy120 patch: ... note=...` 并跳过（不会把游戏改坏）。
@@ -100,7 +141,7 @@ eggy120 patch: changed=true ... renderOk=true settingOk=true note=setting: 3 opt
 |---|---|---|
 | `_high_fps_120` | 仅 `RenderManager.py`（1674） | `__init__` 里初始化；`set_high_fps_enable`、`get_phone_high_fps_limit`、`_refresh_fps_set` 三个方法都读它；`ALLOW_120_NON_PC` 的降级判断也依赖它 |
 | `ALLOW_120_NON_PC` | 仅 `RenderManager.py` | 类属性，和 `client_consts.PC_VERSION` 成对出现在 `set_high_fps_enable` 的降级条件里（PC/非 PC 共用一份代码） |
-| `_refresh_fps_set` | 仅 `RenderManager.py` | 函数内有两处完全相同的 `frame_rate != -1 and not force: return` 早退（高帧率分支 / 默认分支各一处），补丁只改第一处；`Globals.frame_rate` 是跨模块全局状态 |
+| `_refresh_fps_set` | 仅 `RenderManager.py` | 函数内有两处完全相同的 `frame_rate != -1 and not force: return` 早退（高帧块 / 默认块各一处）；旧包只有默认块是 `return`（高帧块那处原本不 return），新包把两处都写成了 `return`——两处都改成不早退才和旧版生效形态一致；`Globals.frame_rate` 是跨模块全局状态 |
 | `get_phone_high_fps_limit` | 4 个文件（1674、SettingUtils、CloudHallCityCustomUIComp、CommonWatermarkPanel） | 除渲染外被设置页显示判断、云大厅、水印等引用 |
 | `FPS_MODE` | 7 个文件（HttpsMicroServiceMgr、SettingUtils、MainBattleSettingPanel、EditorProfileAnchoringPanel、GameSettingHelper、GameSetting 等） | 配置 key，设置页、战斗页、相机/录制、云端服务都用 |
 | `FpsModeType.VALID_TYPES` | `GameSetting.py`（8347） | 本来就是 `(LOW, HIGH, FPS_120)` 三项，`exec_setting_high_fps_mode` 按它放行——手机版从数据层到 `RenderManager` 的 120 链路本来就是通的，缺的只是 UI 选项表 |

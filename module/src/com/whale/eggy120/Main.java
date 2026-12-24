@@ -14,6 +14,7 @@ public class Main {
         System.out.println("changed=" + r.changed
                 + " foundRender=" + r.foundRender + " foundSetting=" + r.foundSetting
                 + " renderOk=" + r.renderOk + " settingOk=" + r.settingOk
+                + " foundPoints=" + r.foundPoints
                 + " note=" + r.note
                 + " time=" + (System.currentTimeMillis() - t0) + "ms");
     }
