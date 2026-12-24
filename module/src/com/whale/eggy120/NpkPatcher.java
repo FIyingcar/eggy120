@@ -331,15 +331,30 @@ final class NpkPatcher {
             return null;
         }
         List<Object> consts = root.consts;
-        // 已打：consts 里已有 UI_SETTING_FPS_MODE_120
-        if (constStrIdx(consts, S_120) >= 0) {
-            r.note += "setting: already patched";
-            return pyc;
-        }
         int hIdx = constStrIdx(consts, S_HIGH);
         if (hIdx < 0) {
             r.note += "setting: HIGH const not found";
             return null;
+        }
+        int base = root.codeStart;
+        if (base < 0) {
+            r.note += "setting: codeStart unknown";
+            return null;
+        }
+        // 旧版模块已打过（选项表只有 120 / LOW 两项）：直接迁移成三项
+        int already120 = constStrIdx(consts, S_120);
+        if (already120 >= 0) {
+            int v2ex = constIntIdx(consts, 2);
+            if (v2ex < 0) {
+                r.note += "setting: value 2 const not found";
+                return null;
+            }
+            int posEx = findPair(pyc, base, v2ex, already120);
+            if (posEx < 0) {
+                r.note += "setting: existing 120 pair not found";
+                return null;
+            }
+            return addHighOption(pyc, root, posEx, constIntIdx(consts, 1), hIdx, r);
         }
         List<Integer> v1cands = new ArrayList<>();
         for (int i = 0; i < consts.size(); i++) {
@@ -415,16 +430,71 @@ final class NpkPatcher {
         out[cs + 3] = (byte) ((cnt + 1) >> 16);
         out[cs + 4] = (byte) ((cnt + 1) >> 24);
         // 修改 code 里的引用（code 段在 consts 之前，位置不变）
-        int base = root.codeStart;
-        if (base < 0) {
-            r.note += "setting: codeStart unknown";
-            return null;
-        }
         out[base + pos + 1] = (byte) v2;
         out[base + pos + 2] = (byte) (v2 >> 8);
         out[base + pos + 7] = (byte) newStrIdx;
         out[base + pos + 8] = (byte) (newStrIdx >> 8);
-        return out;
+        // 在 (120, LOW) 之间插入「高」选项，并把两项表改成三项表
+        return addHighOption(out, root, pos, constIntIdx(consts, 1), hIdx, r);
+    }
+
+    /** 在 root.code 里查找选项对：a2 valIdx ae ?? ?? a2 keyIdx 92 01 00 64 02 00；返回相对 code 起点的偏移，找不到 -1 */
+    private static int findPair(byte[] pyc, int base, int valIdx, int keyIdx) {
+        byte[] pat = {(byte) 0xa2, (byte) valIdx, (byte) (valIdx >> 8), (byte) 0xae, 0, 0,
+                (byte) 0xa2, (byte) keyIdx, (byte) (keyIdx >> 8),
+                (byte) 0x92, 0x01, 0x00, (byte) 0x64, 0x02, 0x00};
+        for (int i = base; i + pat.length <= pyc.length; i++) {
+            boolean ok = true;
+            for (int k = 0; k < pat.length; k++) {
+                if (k == 3 || k == 4 || k == 5) continue; // ae <name> 通配
+                if (pyc[i + k] != pat[k]) { ok = false; break; }
+            }
+            if (ok) return i - base;
+        }
+        return -1;
+    }
+
+    /**
+     * 当前 FPS_MODE 选项表是 (120, LOW) 两项（pos 指向 120 那一对的起点）：
+     * 在 120 与 LOW 之间插入一对 (1, TL(HIGH))，并把后面的 BUILD_TUPLE 2 改成 BUILD_TUPLE 3。
+     * 模块顶层代码是纯直线数据构造（无跳转指令），插入 15 字节只需同步 co_code 长度字段。
+     */
+    private static byte[] addHighOption(byte[] out, Marshal.CodeObj root, int pos, int i1, int hIdx, Result r) {
+        if (i1 < 0) {
+            r.note += "setting: value 1 const not found";
+            return null;
+        }
+        int tl = nameIdx(root, "TL");
+        if (tl < 0) {
+            r.note += "setting: TL name not found";
+            return null;
+        }
+        int base = root.codeStart;
+        int p = base + pos;
+        if (p + 48 <= out.length && out[p + 45] == 0x65 && out[p + 46] == 3 && out[p + 47] == 0) {
+            r.note += "setting: already 3 options";
+            return out;
+        }
+        if (p + 33 > out.length || out[p + 30] != 0x65 || out[p + 31] != 2 || out[p + 32] != 0) {
+            r.note += "setting: BUILD_TUPLE 2 after options not found";
+            return null;
+        }
+        byte[] pair = {(byte) 0xa2, (byte) i1, (byte) (i1 >> 8),
+                (byte) 0xae, (byte) tl, (byte) (tl >> 8),
+                (byte) 0xa2, (byte) hIdx, (byte) (hIdx >> 8),
+                (byte) 0x92, 0x01, 0x00, (byte) 0x64, 0x02, 0x00};
+        int ins = p + 15;
+        byte[] out2 = new byte[out.length + pair.length];
+        System.arraycopy(out, 0, out2, 0, ins);
+        System.arraycopy(pair, 0, out2, ins, pair.length);
+        System.arraycopy(out, ins, out2, ins + pair.length, 15);        // 原 LOW 一对
+        out2[p + 45] = 0x65; out2[p + 46] = 3; out2[p + 47] = 0;
+        System.arraycopy(out, p + 33, out2, p + 48, out.length - (p + 33));
+        int nl = le32(out, base - 4) + pair.length;
+        out2[base - 4] = (byte) nl; out2[base - 3] = (byte) (nl >> 8);
+        out2[base - 2] = (byte) (nl >> 16); out2[base - 1] = (byte) (nl >> 24);
+        r.note += "setting: 3 options";
+        return out2;
     }
 
     private static int constStrIdx(List<Object> consts, byte[] val) {

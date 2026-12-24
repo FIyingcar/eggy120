@@ -19,6 +19,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
 
     private static final String PKG = "com.netease.party";
     private static final String TAG = "eggy120";
+    /** 补丁引擎版本：改补丁逻辑时 +1，旧缓存自动失效并重新适配已打过的 npk（v2 = 三项选项表） */
+    private static final String CACHE_VER = "v2";
     private static boolean done = false;
 
     @Override
@@ -27,6 +29,15 @@ public class XposedEntry implements IXposedHookLoadPackage {
         if (lp.processName != null && !PKG.equals(lp.processName)) return; // 只处理主进程
         if (done) return;
         done = true;
+        // 优先尝试纯 Hook（运行时内存修改，不动任何文件）；当前版本不存在 Java 层钩子点，
+        // attempt() 会如实返回 false，随后回退到脚本补丁。
+        try {
+            HookBridge.Attempt ha = HookBridge.attempt(lp.classLoader);
+            XposedBridge.log(TAG + " hook attempt: hooked=" + ha.hooked + " detail=" + ha.detail);
+            if (ha.hooked) return;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " hook attempt err: " + t);
+        }
         try {
             doPatch();
         } catch (Throwable t) {
@@ -55,7 +66,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
         }
         long lm = f.lastModified();
         long len = f.length();
-        String want = lm + " " + len;
+        String want = CACHE_VER + " " + lm + " " + len;
         File cache = new File(f.getParentFile(), ".eggy120_cache");
         try {
             if (cache.exists() && want.equals(readText(cache))) {
@@ -74,7 +85,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
                     + " note=" + r.note + " cost=" + cost + "ms");
             if (r.renderOk && r.settingOk) {
                 try {
-                    writeText(cache, f.lastModified() + " " + f.length());
+                    writeText(cache, CACHE_VER + " " + f.lastModified() + " " + f.length());
                 } catch (Throwable t) {
                     XposedBridge.log(TAG + " cache write err: " + t);
                 }
