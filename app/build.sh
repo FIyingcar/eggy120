@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# eggy120 免 root 伴侣 App 构建脚本（R8 混淆 + core.dex 加密壳 + 随机包名/随机 Java 命名空间）
+# eggy120 免 root 伴侣 App 构建脚本（R8 混淆 + core.dex 加密壳 + 随机包名/随机 Java 命名空间 + 同时是 LSPosed 模块）
 # 用法：ANDROID_JAR=/path/android.jar bash app/build.sh [--dev] [--pkg com.x.y] [--jpkg com.a.b] [--version-name 1.0] [--version-code 1]
 set -e
 cd "$(dirname "$0")"
@@ -15,8 +15,8 @@ DEV_PKG="com.whale.eggy120.helper"
 CORE_KEY="a76f91308eae8679bf4c4888da98203e"
 PKG=""
 JPKG=""
-VER_NAME="1.0"
-VER_CODE="1"
+VER_NAME="1.1"
+VER_CODE="2"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,7 +52,7 @@ if [ -z "$JPKG" ]; then JPKG=$(gen_pkg); fi
 
 echo "package=$PKG jpkg=$JPKG"
 rm -rf build
-mkdir -p build/classes build/r8-core build/r8-primary build/r8-backend build/backend-classes build/assets build/tool
+mkdir -p build/classes build/stub-classes build/r8-core build/r8-primary build/r8-backend build/backend-classes build/assets build/tool
 
 # 1) 生成构建副本：把 Java 包名 com.whale.eggy120 全部替换成随机 JPKG（源码仓库里不变）
 "D:/python/python.exe" - <<PY
@@ -78,11 +78,30 @@ for dp, dn, fns in os.walk("backend/src"):
             cp(os.path.join(dp, fn), os.path.join("build/gen/backend", fn))
 PY
 
-# 2) 编译（app+core + backend）
-"$JDK/javac" -encoding UTF-8 --release 8 -nowarn -cp "$AJ;$SHIZUKU_JAR" -d build/classes $(find build/gen/src -name "*.java")
+# 1b) LSPosed 通道副本（xp 包）：补丁引擎 + LsposedHook，编进 primary dex，由游戏进程里的 LSPosed 调用
+"D:/python/python.exe" - <<PY
+import os
+JP = "$JPKG"
+SHARED = ["Tables.java","Rotor.java","Mode3.java","Marshal.java","NpkPatcher.java"]
+os.makedirs("build/gen/xp", exist_ok=True)
+for fn in SHARED:
+    s = open(os.path.join("../module/src/com/whale/eggy120", fn), encoding="utf-8").read()
+    s = s.replace("package com.whale.eggy120;", "package com.whale.eggy120.xp;")
+    s = s.replace("com.whale.eggy120", JP)
+    open(os.path.join("build/gen/xp", fn), "w", encoding="utf-8").write(s)
+for dp, dn, fns in os.walk("xposed-src"):
+    for fn in fns:
+        if fn.endswith(".java"):
+            s = open(os.path.join(dp, fn), encoding="utf-8").read().replace("com.whale.eggy120", JP)
+            open(os.path.join("build/gen/xp", fn), "w", encoding="utf-8").write(s)
+PY
+
+# 2) 编译（Xposed stubs + app+core+xp + backend）
+"$JDK/javac" -encoding UTF-8 --release 8 -nowarn -d build/stub-classes $(find ../module/stubs -name "*.java")
+"$JDK/javac" -encoding UTF-8 --release 8 -nowarn -cp "$AJ;$SHIZUKU_JAR;build/stub-classes" -d build/classes $(find build/gen/src build/gen/xp -name "*.java")
 "$JDK/javac" -encoding UTF-8 --release 8 -nowarn -d build/backend-classes $(find build/gen/backend -name "*.java")
 
-# 3) 拆分 core.jar（之后加密进 assets）与 primary.jar（壳/组件）
+# 3) 拆分 core.jar（之后加密进 assets）与 primary.jar（壳/组件/LSPosed 入口 + xp 副本）
 JP_PATH=$("D:/python/python.exe" -c "print('$JPKG'.replace('.','/'))")
 "D:/python/python.exe" - <<PY
 import os, zipfile
@@ -95,6 +114,9 @@ for dp, dn, fns in os.walk(root):
     for fn in fns:
         if not fn.endswith(".class"): continue
         rel = os.path.relpath(os.path.join(dp, fn), root).replace("\\\\", "/")
+        if rel.startswith(pre + "xp/"):
+            prim.append(rel)
+            continue
         if rel.startswith(pre):
             base = fn.split("\$")[0].replace(".class", "")
             (core if base in CORE else prim).append(rel)
@@ -115,7 +137,7 @@ sed "s/com\\.whale\\.eggy120/$JPKG/g" primary.pro > build/primary.pro
 "$JDK/java" -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 30 --lib "$AJ" \
   --classpath build/primary.jar --classpath "$SHIZUKU_JAR" --pg-conf build/core.pro --output build/r8-core build/core.jar
 "$JDK/java" -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 30 --lib "$AJ" \
-  --classpath build/core.jar --pg-conf build/primary.pro --output build/r8-primary build/primary.jar "$SHIZUKU_JAR"
+  --classpath build/core.jar --classpath build/stub-classes --pg-conf build/primary.pro --output build/r8-primary build/primary.jar "$SHIZUKU_JAR"
 
 # 5) core.dex 加密进 assets/d.dat
 "$JDK/javac" -encoding UTF-8 -d build/tool ../tools/CryptTool.java
@@ -146,8 +168,8 @@ PY
   --min-sdk-version 30 --target-sdk-version 34 --version-code "$VER_CODE" --version-name "$VER_NAME" \
   -A build/assets build/res.zip
 
-# 8) 合入 classes.dex + native 库
-"D:/python/python.exe" - <<'PY'
+# 8) 合入 classes.dex + 资源 + LSPosed 模块元数据（xposed_init / META-INF/xposed）
+"D:/python/python.exe" - <<PY
 import zipfile, os
 base = zipfile.ZipFile("build/base.apk")
 names = set(base.namelist())
@@ -162,6 +184,13 @@ with zipfile.ZipFile("build/unsigned.apk", "w", zipfile.ZIP_DEFLATED) as out:
     for an in ("b.jar", "d.dat"):
         if ("assets/" + an) not in names:
             out.write("build/assets/" + an, "assets/" + an)
+    # LSPosed：入口类 + 模块元数据
+    out.writestr("assets/xposed_init", "$JPKG.XposedEntry")
+    out.writestr("META-INF/xposed/java_init.list", "$JPKG.XposedEntry")
+    out.writestr("META-INF/xposed/scope.list", "com.netease.party")
+    out.writestr("META-INF/xposed/module.prop",
+        "id=$PKG\nname=Eggy120\nversionName=$VER_NAME\nversionCode=$VER_CODE\nauthor=whale\n"
+        "description=Eggy Party 120fps auto-patcher (LSPosed + Shizuku)\n")
 PY
 
 # 9) 对齐 + 签名

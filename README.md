@@ -15,7 +15,7 @@
 | 形态 | 适合谁 | 说明 |
 |---|---|---|
 | `module/` **LSPosed 模块** | 已 root（LSPosed/Zygisk） | 游戏进程启动早期同步给 `script.npk` 打补丁，带日志感知的更新守卫 |
-| `app/` **免 root 伴侣 App** | 不 root（Android 11+） | 通过外部 **Shizuku 授权**（shell/root）→ 拉起常驻后端 → 改脚本；不内置 ADB、不碰无线调试 |
+| `app/` **免 root 伴侣 App**（同时是 LSPosed 模块） | 不 root / 已 root 都能用 | 通过外部 **Shizuku 授权**（shell/root）→ 拉起常驻后端 → 改脚本；同一个 APK 也可作为 **LSPosed 模块** 在游戏进程内直接打补丁（双通道并存，幂等） |
 
 > 两种形态共用 `module/src/com/whale/eggy120/` 的补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`），
 > 同时启用也安全（幂等）。**不写更新日志 / 变更记录**，以仓库源码为准。
@@ -36,6 +36,11 @@
 「纯 Hook 优先」的探索路径已删除（实测 Java 层无可用钩子点，逻辑全在 `libclient.so` 的 Python 虚拟机里）。
 
 ## LSPosed 模块
+
+> 新版本起 **LSPosed 入口已并入伴侣 App**（`app/` 构建出的 APK 同时带 LSPosed 模块元数据：`xposedmodule` meta-data、`assets/xposed_init`、`META-INF/xposed/*`）。
+> 启用模块并把作用域勾选「蛋仔派对」即可；`module/` 保留作旧独立模块与补丁引擎源。
+
+### 旧独立模块（module/）
 
 - 位置：`module/`，产物 `dist/eggy120.apk`（模块 id `com.whale.eggy120`，不随 App 随机包名）。
 - 启动早期（`handleLoadPackage`）同步打补丁并缓存 `.eggy120_cache`，备份被改条目原始字节到 `.eggy120_orig`。
@@ -126,6 +131,18 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU
 `core.dex` 加密成 `assets/d.dat` → 后端 R8 成 `assets/b.jar` → aapt2 打包+资源 →
 合入主 dex 与 `b.jar`/`d.dat` → zipalign → apksigner（同 `module/eggy120.jks` 证书）。
 
+### LSPosed 通道（与 Shizuku 通道并存）
+
+- App 的 APK 同时是 LSPosed 模块：`assets/xposed_init` 指向 `XposedEntry`，LSPosed 在游戏进程启动早期
+  （Application 创建前）回调 `XposedEntry.handleLoadPackage`，调用 `xp` 包里的 `LsposedHook`（旧独立模块同款逻辑）：
+  同步读 `script.npk` 打补丁、写条目级备份 `.eggy120_orig` 与缓存戳 `.eggy120_cache`；之后起 20 秒守卫线程
+  （读 `NeoX/log.txt` 判更新 → 还原 → 结束 +5 秒注入；文件戳变了重打；4 个补丁点全丢停手）。
+- `xp` 包是补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`）的 primary dex 副本，随主 dex 一起 R8 混淆
+  （不与 core.dex 的 `q.*` 冲突）；`XposedEntry` 类名被 keep（构建期换成随机 Java 命名空间）。
+- 双通道：LSPosed 在游戏进程里改、Shizuku 通道在 App 进程里改；两边都幂等（已打补丁零改动、更新中先还原），
+  备份分别是游戏目录的 `.eggy120_orig` 与私有加密仓，内容一致。
+- 不需要 LSPosed 也能用（Shizuku 通道）；不 root 也能用 LSPosed（LSPosed 需 root）。
+
 ### 已知限制 / 注意
 
 - 需要手机已安装并启动 **Shizuku**（root 或无线调试启动均可）；Shizuku 服务重启/手机重启后需重新启动 Shizuku。
@@ -139,8 +156,9 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU
 ```
 module/                     LSPosed 模块（Xposed 入口 + 共享补丁引擎 + 守卫）
 app/                        免 root 伴侣 App
-  src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)
+  src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)/XposedEntry(LSPosed 入口)
   core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation(Shizuku 激活)
+  xposed-src/               LSPosed 通道的补丁逻辑（xp 包，随 primary dex 混淆；游戏进程内运行）
   backend/                  app_process 常驻后端（b.jar）
   core.pro / primary.pro    R8 规则（构建期替换包名）
   AndroidManifest.xml       package 占位 __PACKAGE__，构建期替换
