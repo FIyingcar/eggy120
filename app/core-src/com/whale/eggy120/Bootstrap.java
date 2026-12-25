@@ -15,6 +15,10 @@ public final class Bootstrap {
         GuardRuntime.wake();
     }
 
+    public static String status(Context c) {
+        return GuardEngine.status(c);
+    }
+
     public static String tick(Context c) {
         return GuardEngine.tick(c);
     }
@@ -27,28 +31,20 @@ public final class Bootstrap {
         return GuardEngine.forceRestore(c);
     }
 
-    public static String pairAndActivate(Context c, String code, int port) {
-        return Activation.pairAndActivate(c, code, port);
+    public static boolean shizukuAlive() {
+        return Activation.shizukuAlive();
     }
 
-    public static String pcCommand(Context c) {
-        return Activation.pcCommand(c);
+    public static boolean authorized() {
+        return Activation.authorized();
     }
 
-    public static int fixedPort(Context c) {
-        return Activation.fixedPort(c);
+    public static int shellUid() {
+        return Activation.shellUid();
     }
 
-    public static boolean autoTcp(Context c) {
-        return Activation.autoTcp(c);
-    }
-
-    public static void setAutoTcp(Context c, boolean v) {
-        Activation.setAutoTcp(c, v);
-    }
-
-    public static int lastPort(Context c) {
-        return Activation.lastPort(c);
+    public static String deploy(Context c) {
+        return Activation.deploy(c);
     }
 
     public static void clearAll(Context c) {

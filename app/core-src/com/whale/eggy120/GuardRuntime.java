@@ -1,9 +1,8 @@
 package com.whale.eggy120;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
-/** 常驻守卫线程：后台轮询 + 自动恢复后端 + 触发补丁检查 */
+/** 常驻守卫线程：后台轮询 + 后端掉线时经 Shizuku 自动补拉 + 触发补丁检查 */
 final class GuardRuntime {
 
     private static final Object LOCK = new Object();
@@ -76,22 +75,11 @@ final class GuardRuntime {
         }
     }
 
-    /** 开机 / 重启后 ADB 通道失效时：用 WRITE_SECURE_SETTINGS 打开无线调试，靠已配对密钥重连 */
+    /** 后端掉线/重启后：若 Shizuku 授权还在，直接重新部署拉起 */
     private static boolean autoBringUp(Context app) {
         try {
-            if (app.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
-            SharedPreferences sp = app.getSharedPreferences("st", Context.MODE_PRIVATE);
-            long lastEn = sp.getLong("sa", 0);
-            if (System.currentTimeMillis() - lastEn > 60000L) {
-                sp.edit().putLong("sa", System.currentTimeMillis()).commit();
-                Activation.enableWirelessDebugging(app);
-            }
-            AdbClient adb = Activation.connectBest(app);
-            if (adb == null) return false;
-            boolean ok = Activation.deployViaAdb(app, adb);
-            adb.close();
-            return ok;
+            if (!Activation.authorized()) return false;
+            return "OK".equals(Activation.deploy(app));
         } catch (Throwable t) {
             return false;
         }

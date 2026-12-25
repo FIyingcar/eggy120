@@ -56,11 +56,13 @@ final class CoreBridge {
                 byte[] dex = c.doFinal(enc, 12, enc.length - 12);
 
                 File dir = ctx.getCodeCacheDir();
-                // 随机命名落地文件，加载完设为只读
                 StringBuilder name = new StringBuilder("c");
                 String cs = "abcdefghjkmnpqrstuvwxyz23456789";
-                long seed = System.nanoTime() ^ ctx.getPackageName().hashCode();
-                for (int i = 0; i < 9; i++) name.append(cs.charAt((int) Math.abs(seed >> (i * 3)) % cs.length()));
+                int r = ((int) (System.nanoTime() ^ ctx.getPackageName().hashCode())) & 0x7fffffff;
+                for (int i = 0; i < 9; i++) {
+                    r = (r * 1103515245 + 12345) & 0x7fffffff;
+                    name.append(cs.charAt(r % cs.length()));
+                }
                 File f = new File(dir, name.append(".dex").toString());
                 FileOutputStream fo = new FileOutputStream(f);
                 fo.write(dex);
@@ -117,6 +119,7 @@ final class CoreBridge {
             Method m = e.getMethod(method, types);
             return m.invoke(null, args);
         } catch (Throwable t) {
+            android.util.Log.e("eggy120dbg", "call fail " + method + ": " + t, t);
             return null;
         }
     }
@@ -135,6 +138,11 @@ final class CoreBridge {
         }
     }
 
+    static String status(Context ctx) {
+        Object r = call(ctx, "status", new Class[]{Context.class}, ctx);
+        return r instanceof String ? (String) r : "ERR";
+    }
+
     static String tick(Context ctx) {
         Object r = call(ctx, "tick", new Class[]{Context.class}, ctx);
         return r instanceof String ? (String) r : "ERR";
@@ -150,33 +158,22 @@ final class CoreBridge {
         return r instanceof String ? (String) r : "ERR";
     }
 
-    static String pairAndActivate(Context ctx, String code, int port) {
-        Object r = call(ctx, "pairAndActivate", new Class[]{Context.class, String.class, int.class}, ctx, code, port);
+    static boolean shizukuAlive(Context ctx) {
+        return Boolean.TRUE.equals(call(ctx, "shizukuAlive", new Class[0]));
+    }
+
+    static boolean authorized(Context ctx) {
+        return Boolean.TRUE.equals(call(ctx, "authorized", new Class[0]));
+    }
+
+    static int shellUid(Context ctx) {
+        Object r = call(ctx, "shellUid", new Class[0]);
+        return r instanceof Integer ? ((Integer) r) : -1;
+    }
+
+    static String deploy(Context ctx) {
+        Object r = call(ctx, "deploy", new Class[]{Context.class}, ctx);
         return r instanceof String ? (String) r : "ERR";
-    }
-
-    static String pcCommand(Context ctx) {
-        Object r = call(ctx, "pcCommand", new Class[]{Context.class}, ctx);
-        return r instanceof String ? (String) r : "";
-    }
-
-    static int fixedPort(Context ctx) {
-        Object r = call(ctx, "fixedPort", new Class[]{Context.class}, ctx);
-        return r instanceof Integer ? ((Integer) r) : 37001;
-    }
-
-    static boolean autoTcp(Context ctx) {
-        Object r = call(ctx, "autoTcp", new Class[]{Context.class}, ctx);
-        return !(r instanceof Boolean) || (Boolean) r;
-    }
-
-    static void setAutoTcp(Context ctx, boolean v) {
-        call(ctx, "setAutoTcp", new Class[]{Context.class, boolean.class}, ctx, v);
-    }
-
-    static int lastPort(Context ctx) {
-        Object r = call(ctx, "lastPort", new Class[]{Context.class}, ctx);
-        return r instanceof Integer ? ((Integer) r) : 0;
     }
 
     static void clearAll(Context ctx) {

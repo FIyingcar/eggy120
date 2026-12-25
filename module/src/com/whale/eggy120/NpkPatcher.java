@@ -759,15 +759,18 @@ final class NpkPatcher {
                 byte[] pyc;
                 try { pyc = decodeEntry(raw, orig); } catch (Exception ex) { continue; }
                 byte[] before = pyc.clone();
+                boolean isRender = contains(pyc, K_RENDER) && contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII));
+                boolean isSetting = !isRender && contains(pyc, K_SETTING) && contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII));
+                if (!isRender && !isSetting) continue;
                 boolean handled = false;
-                if (contains(pyc, K_RENDER) && contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII))) {
+                if (isRender) {
                     handled = unpatchRender(pyc);
-                } else if (contains(pyc, K_SETTING) && contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII))) {
+                } else {
                     byte[] np = unpatchSetting(pyc);
                     if (np != null) { pyc = np; handled = true; }
                     else handled = !contains(pyc, S_120); // 已经是两项原版
                 }
-                if (!handled) { changed = false; break; }
+                if (!handled) return false;
                 if (!Arrays.equals(before, pyc)) {
                     byte[] enc = encodeWithTrim(pyc, ln);
                     if (enc == null) return false;

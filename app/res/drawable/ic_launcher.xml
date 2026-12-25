@@ -1,12 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="oval">
-            <gradient
-                android:angle="45"
-                android:endColor="#0EA5E9"
-                android:startColor="#1D4ED8" />
-        </shape>
-    </item>
-    <item android:drawable="@drawable/ic_fg" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 圆角底 -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M30,4 H78 A26,26 0 0 1 104,30 V78 A26,26 0 0 1 78,104 H30 A26,26 0 0 1 4,78 V30 A26,26 0 0 1 30,4 Z" />
+    <!-- 仪表弧 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:pathData="M31.5,67 A26,26 0 1 1 76.5,67" />
+    <!-- 两侧小刻度 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#C7D2FE"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M22,57 H27 M81,57 H86" />
+    <!-- 指针 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:pathData="M54,56 L64,42" />
+    <!-- 轴心 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,56 m-4.5,0 a4.5,4.5 0 1 0 9,0 a4.5,4.5 0 1 0 -9,0" />
+</vector>

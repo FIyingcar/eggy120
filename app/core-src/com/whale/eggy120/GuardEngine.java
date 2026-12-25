@@ -46,6 +46,20 @@ final class GuardEngine {
         ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit().remove("s4").commit();
     }
 
+    /** 轻量状态（不复制整包）：PATCHED / UNPATCHED / NO_BACKEND / NO_SCRIPT */
+    static String status(Context ctx) {
+        ctx = ctx.getApplicationContext();
+        try {
+            BackendClient bc = BackendClient.open(ctx);
+            if (bc == null || !bc.ping()) return "NO_BACKEND";
+            long[] st = bc.stat(SCRIPT);
+            if (st == null) return "NO_SCRIPT";
+            return cacheHit(ctx, stampOf(st)) ? "PATCHED" : "UNPATCHED";
+        } catch (Throwable t) {
+            return "ERR";
+        }
+    }
+
     static String tick(Context ctx) {
         synchronized (LOCK) {
             ctx = ctx.getApplicationContext();

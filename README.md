@@ -15,7 +15,7 @@
 | 形态 | 适合谁 | 说明 |
 |---|---|---|
 | `module/` **LSPosed 模块** | 已 root（LSPosed/Zygisk） | 游戏进程启动早期同步给 `script.npk` 打补丁，带日志感知的更新守卫 |
-| `app/` **免 root 伴侣 App** | 不 root（Android 11+） | 内建「类似 Shizuku 的迷你 ADB 激活」：无线调试配对一次 → 以 shell(uid 2000) 拉起常驻后端 → 改脚本；无需装任何第三方 App |
+| `app/` **免 root 伴侣 App** | 不 root（Android 11+） | 通过外部 **Shizuku 授权**（shell/root）→ 拉起常驻后端 → 改脚本；不内置 ADB、不碰无线调试 |
 
 > 两种形态共用 `module/src/com/whale/eggy120/` 的补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`），
 > 同时启用也安全（幂等）。**不写更新日志 / 变更记录**，以仓库源码为准。
@@ -48,22 +48,18 @@
 
 ### 它怎么免 root 拿到权限
 
-1. **内建迷你 ADB 客户端**（`AdbClient/AdbKey/AdbPairingClient/AdbMdns`）：自己实现 ADB TLS 连接与
-   Android 11+ 无线调试配对（TLS + SPAKE2，`libadb.so` 来自 Shizuku，Apache-2.0）。
-2. **无线调试首次配对**：开发者选项 → 无线调试 → 「使用配对码配对设备」→ 下拉通知栏在
-   「输入配对码」通知里填 6 位码（RemoteInput，系统配对窗口不关才有效）。
-3. **shell 后端**：配对成功拿到 adb shell 后，把 `assets/b.jar` 里的后端用
-   `app_process` 以 uid 2000 拉起，监听 `127.0.0.1` 随机端口，256-bit 随机 token，只提供白名单文件操作
-   （`STAT/TAIL/COPY/RM`，路径限定在游戏目录与本 App 外部 files 目录），不开放通用 shell；
-   后端带看门狗（每 45 秒看 App 进程在不在，不在就拉起）。
-4. **固定端口**：激活后自动执行等价 `adb tcpip <37001>`（可在设置改端口/开关），之后直连
-   `127.0.0.1:37001`，不依赖 Wi-Fi；探测顺序：上次端口 → 固定端口 → `/proc/net/tcp*` 本机监听端口扫描 → mDNS。
-5. **开机自启 / 保活**：无障碍服务为主（开机自动绑定 + 进入游戏时触发检查），
-   `BOOT_COMPLETED` + 前台服务为辅；通过 adb shell 一次性授权给自己：
-   `WRITE_SECURE_SETTINGS`、Doze 白名单、`RUN_ANY_IN_BACKGROUND`、`set-standby-bucket active`；
-   重启后后端失效时，靠 `WRITE_SECURE_SETTINGS` 自动打开无线调试 + 已配对密钥重连并切回固定端口（需 Wi-Fi）。
-6. **电脑脚本启动（不走无线调试）**：`USB 调试`连接电脑后，在 App「电脑脚本」页复制 `adb shell "..."` 命令执行即可。
-   UI 已把路径/token 拼好。
+1. **外部授权（Shizuku）**：App 通过 [Shizuku](https://github.com/RikkaApps/Shizuku) 官方 API（`dev.rikka.shizuku:api/provider`，MIT）向用户申请授权。
+   Shizuku 服务以 shell（uid 2000）或 root（uid 0）身份运行，用户在 Shizuku 弹窗点「允许」后，本 App 即可借它的权限执行 shell 命令。
+   不内置 ADB、不做无线调试配对、不需要电脑。
+2. **shell 后端**：授权后把 `assets/b.jar` 里的后端用 `app_process` 拉起（uid 随 Shizuku 服务），
+   监听 `127.0.0.1` 随机端口，256-bit 随机 token，只提供白名单文件操作（`STAT/TAIL/COPY/RM`，路径限定在游戏目录与本 App 外部 files 目录），
+   不开放通用 shell；后端带看门狗（每 45 秒看 App 进程在不在，不在就拉起）。
+3. **保活**：授权后经 Shizuku shell 执行 `dumpsys deviceidle whitelist`、`cmd appops set ... RUN_ANY_IN_BACKGROUND allow`、
+   `am set-standby-bucket active`、`pm grant WRITE_SECURE_SETTINGS` 等。
+4. **开机自启 / 保活**：无障碍服务为主（开机自动绑定 + 进入游戏时触发检查），`BOOT_COMPLETED` + 前台服务为辅；
+   后端掉线时守卫线程会自动经 Shizuku 重新部署拉起（若 Shizuku 授权仍在）。
+5. **主动请求权限**：进入界面时自动请求通知权限（Android 13+）与 Shizuku 授权；激活成功后若未忽略电池优化，弹系统「忽略电池优化」请求；无障碍给跳转引导。
+6. **电脑脚本启动** 已废弃（不需要了）。
 
 ### 启动链路（与 LSPosed 版相同的守卫）
 
@@ -84,16 +80,16 @@
   加密索引、备份 A、备份 B（镜像）、主密钥碎片 A、主密钥碎片 B（藏在 2KB 噪声里）。
   备份内容 = 被改条目的原始加密字节（约 76KB），AES-256-GCM 加密；主密钥 `K = shareA XOR shareB` 仅运行时重组，
   分角色密钥 `SHA-256(K || role || salt)`；salt 存私有 SharedPreferences。
-- 清「清理数据」只删私有备份/工作副本，不影响正在运行的后端。
+- 清「清理备份数据」只删私有备份/工作副本，不影响正在运行的后端。
 - 敏感字面量（补丁锚点、路径、密钥、socket、token）不放在主 dex；`core.dex` 明文不出现在 APK 中。
 
 ### 加固（1 层真壳 + 9 项）
 
 1. 构建期随机包名 + 随机 Java 命名空间（源码仓库里的 `com.whale.eggy120` 不进成品）。
-2. R8 全量瘦身 + 重打包混淆（类/方法/字段名压成 `a/b/c`；字典可用 `tools/.words.local` 扩展）。
-3. 字符串 / 路径 / 协议常量在 `core.dex` 内（加密），主 dex 仅留壳与组件。
+2. R8 全量瘦身 + 重打包混淆（类/方法/字段名压成 `a/b/c`；core dex 的混淆类放在独立包 `q.*` 避免与主 dex 撞名）。
+3. 字符串 / 路径 / 协议常量在 `core.dex` 内（加密），主 dex 仅留壳、组件与 Shizuku API 适配层。
 4. **真 DEX 加密壳**：`core.dex` 用 AES-128-GCM 加密成 `assets/d.dat`；主 dex 的 `CoreBridge` 启动时解密到
-   `code_cache`（只读、随机文件名）用 `DexClassLoader` 加载，反射调用 `Bootstrap` 的 12 个保持名方法；
+   `code_cache`（只读、随机文件名）用 `DexClassLoader` 加载，反射调用 `Bootstrap` 的保持名方法；
    密钥分两段异或藏在壳里（R8 后不直接出现明文 key）。
 5. R8 删行号/调试信息；异常统一吞掉不落敏感日志。
 6. 资源/资产名短化（`d.dat`、`b.jar`）——不保留语义文件名。
@@ -107,34 +103,34 @@
 
 ### 权限
 
-`INTERNET`（本机回环/无线调试）、`ACCESS_NETWORK_STATE`/`ACCESS_WIFI_STATE`、
-`POST_NOTIFICATIONS`（配对输码通知/状态）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE(_SPECIAL_USE)`、
-`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`、`WRITE_SECURE_SETTINGS`（由首次 adb shell `pm grant` 授予，用于开机自动开无线调试）。
+`INTERNET`（本机回环）、`POST_NOTIFICATIONS`（状态通知）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE(_SPECIAL_USE)`、
+`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`、`WRITE_SECURE_SETTINGS`（经 Shizuku 给自己授）、
+`moe.shizuku.manager.permission.API_V23`（Shizuku 客户端标识）。
 无障碍服务只在 `com.netease.party` 窗口出现时触发检查，不读取屏幕内容。
 
 ### 构建
 
 依赖：JDK 21、Android build-tools（aapt2/zipalign/apksigner）、Android SDK `android.jar`（API 35 实测）、
-R8 9.x（`R8_JAR`，本机放 `D:/工作区/.build-tools/r8-9.6.3.jar`）、签名 keystore（默认 `module/eggy120.jks`，不入库）。
+R8 9.x（`R8_JAR`，本机放 `D:/工作区/.build-tools/r8-9.6.3.jar`）、
+Shizuku API jar（`SHIZUKU_JAR`，本机 `D:/工作区/.build-tools/shizuku-13.1.5.jar`：由 `dev.rikka.shizuku:api/provider/aidl/shared` 13.1.5 四个 aar 的 `classes.jar` 合并而成）、
+签名 keystore（默认 `module/eggy120.jks`，不入库）。
 可选私有词表 `tools/.words.local`（不入库；换机后需重建，不建则用内置通用词）。
 
 ```bash
-ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar bash app/build.sh
+ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU_JAR=/path/to/shizuku-13.1.5.jar bash app/build.sh
 # 每次执行自动随机 应用包名 + Java 命名空间；产物 app/build/eggy120-helper-<ver>-<pkg>.apk
 # 仅开发/测试拦截路径：bash app/build.sh --dev
 ```
 
-`app/build.sh` 步骤：生成随机命名空间副本 → javac → 拆 `core.jar`/`primary.jar` → 分别 R8 →
+`app/build.sh` 步骤：生成随机命名空间副本 → javac（classpath 含 Shizuku jar）→ 拆 `core.jar`/`primary.jar` → 分别 R8（主 dex 把 Shizuku 类一起打包并 keep）→
 `core.dex` 加密成 `assets/d.dat` → 后端 R8 成 `assets/b.jar` → aapt2 打包+资源 →
-合入主 dex 与 4 个 ABI 的 `libadb.so` → zipalign → apksigner（同 `module/eggy120.jks` 证书）。
+合入主 dex 与 `b.jar`/`d.dat` → zipalign → apksigner（同 `module/eggy120.jks` 证书）。
 
 ### 已知限制 / 注意
 
-- **每次版本换随机包名 = 全新安装**：需要重新走一次无线调试配对、重新开无障碍/电池优化；游戏目录脚本不受影响。
-- 首次无线调试配对必须手动（系统硬性要求，普通 App 无法自行授予 shell）；手机重启后固定 `adb tcpip` 端口会失效，
-  需 App 通过 `WRITE_SECURE_SETTINGS` 自动开无线调试 + Wi-Fi 重连（无 Wi-Fi 时需点一次激活）。
-- 固定端口模式是明文 TCP ADB（经典 `adb tcpip`），监听所有网卡；在公共 Wi-Fi 建议在设置里关闭「自动切固定端口」。
-- 反向还原（重装重建备份）与 `adb tcpip` 切换路径尚未在真机全量实测（等手机接入后验证）。
+- 需要手机已安装并启动 **Shizuku**（root 或无线调试启动均可）；Shizuku 服务重启/手机重启后需重新启动 Shizuku。
+- **每次版本换随机包名 = 全新安装**：Shizuku 授权、无障碍、电池优化、App 私有备份都要重新来一遍（授权点一下即可）。
+- 重装后备份为空：第一次检查时若脚本已是补丁版，会反向还原重建备份。
 - LSPosed 模块仍按原包名 `com.whale.eggy120` 发布；App 的随机包名与它互不影响。
 - 不包含任何网文原文；词表使用通用二次元/普通词/拼音，可在本地 `.words.local` 自行替换。
 
@@ -143,10 +139,9 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar bash ap
 ```
 module/                     LSPosed 模块（Xposed 入口 + 共享补丁引擎 + 守卫）
 app/                        免 root 伴侣 App
-  src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)/PairingContext(JNI)
-  core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation、ADB 客户端
+  src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)
+  core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation(Shizuku 激活)
   backend/                  app_process 常驻后端（b.jar）
-  jniLibs/<abi>/libadb.so   来自 Shizuku (Apache-2.0) 的 SPAKE2 配对库
   core.pro / primary.pro    R8 规则（构建期替换包名）
   AndroidManifest.xml       package 占位 __PACKAGE__，构建期替换
   build.sh                  构建脚本（见上）
@@ -158,6 +153,5 @@ DISCLAIMER.md / LICENSE / THIRD_PARTY_NOTICES.md
 ## 第三方与许可
 
 - 本仓库自有代码许可见 [LICENSE](LICENSE)（仅限个人学习研究，禁止商用/外挂）。
-- `libadb.so` 与 ADB TLS/配对协议实现思路来自 [Shizuku](https://github.com/RikkaApps/Shizuku)（Apache-2.0），
-  `AdbKey/AdbClient/AdbPairingClient/AdbMdns/PairingContext` 为 Java 移植/改写；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 通过 [Shizuku](https://github.com/RikkaApps/Shizuku) 官方 API 库（`dev.rikka.shizuku:api/provider/aidl/shared` 13.1.5，MIT）对接外部授权；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - 仅参考设计、不取代码的项目：LADB（GPLv3）、悟空 Wukong（许可证未声明）。构建期工具 R8 仅用于构建，不随 APK 分发。

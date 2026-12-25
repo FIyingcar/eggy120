@@ -8,6 +8,7 @@ JDK="${JDK_HOME:-/d/jdk21/jdk-21.0.12.1+1/bin}"
 BT="${BUILD_TOOLS:-D:/工作区/.build-tools/android-14}"
 AJ="${ANDROID_JAR:-}"
 R8JAR="${R8_JAR:-../../.build-tools/r8-9.6.3.jar}"
+SHIZUKU_JAR="${SHIZUKU_JAR:-../../.build-tools/shizuku-13.1.5.jar}"
 KS="${KEYSTORE:-$(cd .. && pwd)/module/eggy120.jks}"
 KSPASS="${KEYSTORE_PASS:-eggy120}"
 DEV_PKG="com.whale.eggy120.helper"
@@ -30,6 +31,7 @@ done
 
 if [ -z "$AJ" ] || [ ! -f "$AJ" ]; then echo "need ANDROID_JAR (android.jar)"; exit 2; fi
 if [ ! -f "$R8JAR" ]; then echo "need R8_JAR ($R8JAR)"; exit 2; fi
+if [ ! -f "$SHIZUKU_JAR" ]; then echo "need SHIZUKU_JAR ($SHIZUKU_JAR)"; exit 2; fi
 
 gen_pkg() {
   "D:/python/python.exe" - <<'PY'
@@ -77,7 +79,7 @@ for dp, dn, fns in os.walk("backend/src"):
 PY
 
 # 2) 编译（app+core + backend）
-"$JDK/javac" -encoding UTF-8 --release 8 -nowarn -cp "$AJ" -d build/classes $(find build/gen/src -name "*.java")
+"$JDK/javac" -encoding UTF-8 --release 8 -nowarn -cp "$AJ;$SHIZUKU_JAR" -d build/classes $(find build/gen/src -name "*.java")
 "$JDK/javac" -encoding UTF-8 --release 8 -nowarn -d build/backend-classes $(find build/gen/backend -name "*.java")
 
 # 3) 拆分 core.jar（之后加密进 assets）与 primary.jar（壳/组件）
@@ -85,7 +87,7 @@ JP_PATH=$("D:/python/python.exe" -c "print('$JPKG'.replace('.','/'))")
 "D:/python/python.exe" - <<PY
 import os, zipfile
 CORE = {"Tables","Rotor","Mode3","Marshal","NpkPatcher","GuardLogic","Locker","BackendClient",
-        "GuardEngine","Activation","Paths","AdbKey","AdbClient","AdbPairingClient","AdbMdns","GuardRuntime","Bootstrap"}
+        "GuardEngine","Activation","Paths","GuardRuntime","Bootstrap"}
 root = "build/classes"
 pre = "$JP_PATH/"
 core, prim = [], []
@@ -111,9 +113,9 @@ PY
 sed "s/com\\.whale\\.eggy120/$JPKG/g" core.pro > build/core.pro
 sed "s/com\\.whale\\.eggy120/$JPKG/g" primary.pro > build/primary.pro
 "$JDK/java" -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 30 --lib "$AJ" \
-  --classpath build/primary.jar --pg-conf build/core.pro --output build/r8-core build/core.jar
+  --classpath build/primary.jar --classpath "$SHIZUKU_JAR" --pg-conf build/core.pro --output build/r8-core build/core.jar
 "$JDK/java" -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 30 --lib "$AJ" \
-  --classpath build/core.jar --pg-conf build/primary.pro --output build/r8-primary build/primary.jar
+  --classpath build/core.jar --pg-conf build/primary.pro --output build/r8-primary build/primary.jar "$SHIZUKU_JAR"
 
 # 5) core.dex 加密进 assets/d.dat
 "$JDK/javac" -encoding UTF-8 -d build/tool ../tools/CryptTool.java
@@ -160,10 +162,6 @@ with zipfile.ZipFile("build/unsigned.apk", "w", zipfile.ZIP_DEFLATED) as out:
     for an in ("b.jar", "d.dat"):
         if ("assets/" + an) not in names:
             out.write("build/assets/" + an, "assets/" + an)
-    for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
-        p = os.path.join("jniLibs", abi, "libadb.so")
-        if os.path.exists(p):
-            out.write(p, "lib/%s/libadb.so" % abi)
 PY
 
 # 9) 对齐 + 签名

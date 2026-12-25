@@ -3,9 +3,8 @@
 -keep class com.whale.eggy120.EggyA11yService { *; }
 -keep class com.whale.eggy120.Notifier { *; }
 -keep class com.whale.eggy120.BootReceiver { *; }
--keep class com.whale.eggy120.PairReceiver { *; }
--keepclasseswithmembernames class * { native <methods>; }
--keep class moe.shizuku.manager.adb.PairingContext { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
 -dontwarn **
 -repackageclasses ''
 -allowaccessmodification

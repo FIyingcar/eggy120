@@ -5,20 +5,13 @@
 ## Shizuku（RikkaApps）
 
 - 项目：https://github.com/RikkaApps/Shizuku
-- 许可：Apache License 2.0（全文见 https://www.apache.org/licenses/LICENSE-2.0 ）
+- 许可：MIT License（API 库）/ Apache License 2.0（Shizuku 应用本体）
 - 使用方式：
-  - `app/jniLibs/<abi>/libadb.so`：取自 Shizuku v13.6.0 发布 APK（`arm64-v8a / armeabi-v7a / x86 / x86_64`），
-    用于 ADB 无线调试配对所需的 SPAKE2 原生实现（其 JNI 类名 `moe.shizuku.manager.adb.PairingContext` 保持不变）。
-  - `app/src/moe/shizuku/manager/adb/PairingContext.java`：JNI 声明，对应上述库。
-  - `AdbKey / AdbClient / AdbPairingClient / AdbMdns`（Java 改写）参考 Shizuku manager 的 Kotlin 实现
-    （`moe.shizuku.manager.adb`），协议与编码逻辑保持一致。
-- 说明：libadb.so 内含 BoringSSL（OpenSSL 派生，ISC 风格许可）与 AOSP adb 配对协议代码，均采用宽松许可。
-
-## Android / AOSP adb 协议
-
-- ADB 传输协议（CNXN/AUTH/OPEN/WRTE/OKAY/CLSE/STLS）、Android 公钥编码格式、
-  Android 11+ 无线调试（TLS + SPARKE2 + pairing packet）来自 AOSP `platform/packages/modules/adb`
-  （Apache License 2.0）。`AdbClient` 中的报文读写为独立 Java 实现。
+  - 通过其官方 API 库（Maven：`dev.rikka.shizuku:api` / `provider` / `aidl` / `shared` 13.1.5，MIT）接入外部授权：
+    本 App 声明 `rikka.shizuku.ShizukuProvider` 与 `moe.shizuku.manager.permission.API_V23`，
+    经 Shizuku 服务（用户授权后）以 shell/root 身份执行后端部署与保活命令。
+  - 不再内置 ADB 客户端或 `libadb.so`；`AdbKey/AdbClient/AdbPairingClient/AdbMdns/PairingContext` 已从仓库移除。
+- 说明：Shizuku API 的 AAR 仅用于构建期链接，类随 APK 一起打包（`rikka.shizuku.*`、`moe.shizuku.*` 原样保留类名）。
 
 ## 仅参考设计、未使用代码
 
