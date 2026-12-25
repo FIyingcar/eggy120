@@ -72,15 +72,6 @@ public class XposedEntry implements IXposedHookLoadPackage {
         if (lp.processName != null && !PKG.equals(lp.processName)) return; // 只处理主进程
         if (done) return;
         done = true;
-        // 优先尝试纯 Hook（运行时内存修改，不动任何文件）；当前版本没有 Java 层钩子点，
-        // 如实返回 false，随后回退到脚本补丁。
-        try {
-            HookBridge.Attempt ha = HookBridge.attempt(lp.classLoader);
-            XposedBridge.log(TAG + " hook attempt: hooked=" + ha.hooked + " detail=" + ha.detail);
-            if (ha.hooked) return;
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + " hook attempt err: " + t);
-        }
         try {
             final File f = findScript();
             if (f == null) {

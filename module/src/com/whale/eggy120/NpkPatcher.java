@@ -703,4 +703,187 @@ final class NpkPatcher {
         // 简化：用文件里是否包含明文 "UI_SETTING_FPS_MODE_120"（pyc 内的常量串在压缩前不会出现在 npk 里，所以此法不可靠）
         return false;
     }
+    // ======================= 反向还原（重装后已有补丁但备份丢失时重建原版备份） =======================
+
+    /** 扫描文件找出 render/setting 两个条目当前的原始加密字节：返回 [{offset, raw}] */
+    static List<Object[]> collectTargetEntries(File f) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(f, "rw");
+        List<Object[]> out = new ArrayList<>();
+        try {
+            long flen = raf.length();
+            if (flen <= 24 || flen > Integer.MAX_VALUE) return out;
+            byte[] d = new byte[(int) flen];
+            raf.readFully(d);
+            int count = le32(d, 4), ioff = le32(d, 20);
+            if (count <= 0 || ioff <= 0 || (long) ioff + count * 28 > flen) return out;
+            byte[] idx = Arrays.copyOfRange(d, ioff, ioff + count * 28);
+            Mode3.decryptIndex(idx, 0, idx.length);
+            for (int i = 0; i < count; i++) {
+                int e = i * 28;
+                int off = le32(idx, e + 4), ln = le32(idx, e + 8), orig = le32(idx, e + 12);
+                if (off <= 0 || ln <= 0 || (long) off + ln > flen) continue;
+                byte[] raw = Arrays.copyOfRange(d, off, off + ln);
+                byte[] pyc;
+                try { pyc = decodeEntry(raw, orig); } catch (Exception ex) { continue; }
+                if (contains(pyc, K_RENDER) && contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII))
+                        && contains(pyc, "get_phone_high_fps_limit".getBytes(StandardCharsets.US_ASCII))) {
+                    out.add(new Object[]{off, raw});
+                } else if (contains(pyc, K_SETTING) && contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII))) {
+                    out.add(new Object[]{off, raw});
+                }
+            }
+        } finally {
+            raf.close();
+        }
+        return out;
+    }
+
+    /** 把已打补丁的 npk（副本文件）反向改回原版：只逆 4 处补丁，不写备份 */
+    static boolean unpatchFile(File f) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(f, "rw");
+        try {
+            long flen = raf.length();
+            if (flen <= 24 || flen > Integer.MAX_VALUE) return false;
+            byte[] d = new byte[(int) flen];
+            raf.readFully(d);
+            int count = le32(d, 4), ioff = le32(d, 20);
+            if (count <= 0 || ioff <= 0 || (long) ioff + count * 28 > flen) return false;
+            byte[] idx = Arrays.copyOfRange(d, ioff, ioff + count * 28);
+            Mode3.decryptIndex(idx, 0, idx.length);
+            boolean changed = false;
+            for (int i = 0; i < count; i++) {
+                int e = i * 28;
+                int off = le32(idx, e + 4), ln = le32(idx, e + 8), orig = le32(idx, e + 12);
+                if (off <= 0 || ln <= 0 || (long) off + ln > flen) continue;
+                byte[] raw = Arrays.copyOfRange(d, off, off + ln);
+                byte[] pyc;
+                try { pyc = decodeEntry(raw, orig); } catch (Exception ex) { continue; }
+                byte[] before = pyc.clone();
+                boolean handled = false;
+                if (contains(pyc, K_RENDER) && contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII))) {
+                    handled = unpatchRender(pyc);
+                } else if (contains(pyc, K_SETTING) && contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII))) {
+                    byte[] np = unpatchSetting(pyc);
+                    if (np != null) { pyc = np; handled = true; }
+                    else handled = !contains(pyc, S_120); // 已经是两项原版
+                }
+                if (!handled) { changed = false; break; }
+                if (!Arrays.equals(before, pyc)) {
+                    byte[] enc = encodeWithTrim(pyc, ln);
+                    if (enc == null) return false;
+                    System.arraycopy(enc, 0, d, off, enc.length);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                raf.seek(0);
+                raf.write(d);
+            }
+            return changed;
+        } finally {
+            raf.close();
+        }
+    }
+
+    private static boolean unpatchRender(byte[] pyc) {
+        Marshal.CodeObj root;
+        try { root = Marshal.parse(pyc); } catch (Exception e) { return false; }
+        List<Marshal.CodeObj> all = new ArrayList<>();
+        collect(root, all);
+        Marshal.CodeObj init = null, cls = null, refresh = null;
+        for (Marshal.CodeObj c : all) {
+            String nm = s(c.name);
+            if ("__init__".equals(nm) && nameIdx(c, "_high_fps_120") >= 0) init = c;
+            else if ("RenderManager".equals(nm)) cls = c;
+            else if ("_refresh_fps_set".equals(nm)) refresh = c;
+        }
+        if (init == null || cls == null || refresh == null) return false;
+
+        // P1 反向：True -> False
+        int fi = nameIdx(init, "False"), ti = nameIdx(init, "True"), hi = nameIdx(init, "_high_fps_120");
+        if (fi < 0 || ti < 0 || hi < 0) return false;
+        byte[] newP1 = {0x6d, (byte) ti, (byte) (ti >> 8), (byte) 0x83, 0, 0, (byte) 0xa7, (byte) hi, (byte) (hi >> 8)};
+        int p1 = indexOfRange(pyc, newP1, init.codeStart, init.codeStart + init.code.length);
+        if (p1 >= 0) { pyc[p1 + 1] = (byte) fi; pyc[p1 + 2] = (byte) (fi >> 8); }
+
+        // P2 反向：True -> False
+        int fi2 = nameIdx(cls, "False"), ti2 = nameIdx(cls, "True"), ai = nameIdx(cls, "ALLOW_120_NON_PC");
+        if (fi2 < 0 || ti2 < 0 || ai < 0) return false;
+        byte[] newP2 = {(byte) 0xae, (byte) ti2, (byte) (ti2 >> 8), (byte) 0xaa, (byte) ai, (byte) (ai >> 8)};
+        int p2 = indexOfRange(pyc, newP2, cls.codeStart, cls.codeStart + cls.code.length);
+        if (p2 >= 0) { pyc[p2 + 1] = (byte) fi2; pyc[p2 + 2] = (byte) (fi2 >> 8); }
+
+        // P8 反向：a1 -> 8e（_refresh_fps_set 内所有 2c 85 xx xx a1 00 00）
+        int base = refresh.codeStart, len = refresh.code.length;
+        for (int i = base; i + 6 < base + len; i++) {
+            if (pyc[i] == 0x2c && pyc[i + 1] == (byte) 0x85 && pyc[i + 4] == (byte) 0xa1
+                    && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
+                pyc[i + 4] = (byte) 0x8e;
+            }
+        }
+        return true;
+    }
+
+    /** 三项选项表 -> 两项原版（去掉插入的 HIGH 项、120 改回 1/HIGH、删掉追加的常量、BUILD_TUPLE 3->2） */
+    private static byte[] unpatchSetting(byte[] pyc) {
+        Marshal.CodeObj root;
+        try { root = Marshal.parse(pyc); } catch (Exception e) { return null; }
+        List<Object> consts = root.consts;
+        int hIdx = constStrIdx(consts, S_HIGH);
+        int already120 = constStrIdx(consts, S_120);
+        if (hIdx < 0 || already120 < 0) return null;
+        int v2 = constIntIdx(consts, 2), i1 = constIntIdx(consts, 1);
+        if (v2 < 0 || i1 < 0) return null;
+        int base = root.codeStart;
+        if (base < 0) return null;
+        int pos = findPair(pyc, base, v2, already120);
+        if (pos < 0) return null;
+        int p = base + pos;
+        byte[] code = root.code;
+        if (pos + 48 > code.length) return null;
+        if (code[pos + 45] != 0x65 || code[pos + 46] != 3 || code[pos + 47] != 0) return null; // BUILD_TUPLE 3
+        // 校验 HIGH 对确实插在 120 与 LOW 之间
+        if (code[pos + 16] != (byte) i1 || (code[pos + 22] != (byte) hIdx)) return null;
+
+        byte[] pair120 = Arrays.copyOfRange(code, pos, pos + 15);
+        pair120[1] = (byte) i1; pair120[2] = (byte) (i1 >> 8);
+        pair120[7] = (byte) hIdx; pair120[8] = (byte) (hIdx >> 8);
+        byte[] pairLow = Arrays.copyOfRange(code, pos + 30, pos + 45);
+        ByteArrayOutputStream nb = new ByteArrayOutputStream();
+        nb.write(code, 0, pos);
+        nb.write(pair120, 0, 15);
+        nb.write(pairLow, 0, 15);
+        nb.write(0x65); nb.write(2); nb.write(0);
+        nb.write(code, pos + 48, code.length - (pos + 48));
+        byte[] newCode = nb.toByteArray();
+
+        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+        out1.write(pyc, 0, base);
+        out1.write(newCode, 0, newCode.length);
+        out1.write(pyc, base + code.length, pyc.length - (base + code.length));
+        byte[] p1 = out1.toByteArray();
+        int nl = newCode.length;
+        p1[base - 4] = (byte) nl; p1[base - 3] = (byte) (nl >> 8);
+        p1[base - 2] = (byte) (nl >> 16); p1[base - 1] = (byte) (nl >> 24);
+
+        // 删掉追加在 consts 末尾的 UI_SETTING_FPS_MODE_120 常量元素
+        int shift = code.length - newCode.length; // 15
+        int cs = root.constsStart - shift;
+        int ce = root.constsEnd - shift;
+        int elemLen = 5 + S_120.length;
+        if (cs < 0 || ce < elemLen || ce > p1.length) return null;
+        // 校验末尾元素确实是 's' + len + bytes
+        int e = ce - elemLen;
+        if (e < 0 || p1[e] != 's' || (p1[e + 1] & 0xFF) + ((p1[e + 2] & 0xFF) << 8) != S_120.length) return null;
+        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+        out2.write(p1, 0, e);
+        out2.write(p1, ce, p1.length - ce);
+        byte[] p2 = out2.toByteArray();
+        int cnt = le32(p2, cs + 1);
+        int nc = cnt - 1;
+        p2[cs + 1] = (byte) nc; p2[cs + 2] = (byte) (nc >> 8);
+        p2[cs + 3] = (byte) (nc >> 16); p2[cs + 4] = (byte) (nc >> 24);
+        return p2;
+    }
+
 }

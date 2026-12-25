@@ -1,3 +1,8 @@
 module/build/
 module/out/
 *.jks
+
+# private wordlists / build secrets
+tools/.words.local
+app/build/
+app/assets/

@@ -1,0 +1,225 @@
+package com.whale.eggy120;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.io.File;
+import java.io.RandomAccessFile;
+
+/**
+ * App 侧补丁守卫：经 shell 后端读写游戏目录，逻辑与 LSPosed 模块一致。
+ *  - 读日志判更新中 → 若是我们补丁版先还原原版条目；返回等待
+ *  - 不在更新：cache 戳命中即跳过；否则复制→NpkPatcher→（真正改了）存加密备份→写回
+ *  - 4 个补丁点全丢 → 停手（DEAD）
+ */
+final class GuardEngine {
+
+    static final String GAME_PKG = "com.netease.party";
+    static final String SCRIPT = "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/Documents/script.npk";
+    static final String GAME_LOG = "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/log.txt";
+    static final String CACHE_VER = "v3";
+    private static final int LOG_TAIL_BYTES = 32768;
+
+    static volatile String lastState = "IDLE";
+    private static final Object LOCK = new Object();
+
+    private GuardEngine() {}
+
+    static String stampOf(long[] st) {
+        return st[1] + " " + st[0];
+    }
+
+    static String cachedStamp(Context ctx) {
+        return ctx.getSharedPreferences("st", Context.MODE_PRIVATE).getString("s4", "");
+    }
+
+    static boolean cacheHit(Context ctx, String stamp) {
+        return (CACHE_VER + " " + stamp).equals(cachedStamp(ctx));
+    }
+
+    private static void saveStamp(Context ctx, String stamp) {
+        ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit()
+                .putString("s4", CACHE_VER + " " + stamp).commit();
+    }
+
+    private static void clearStamp(Context ctx) {
+        ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit().remove("s4").commit();
+    }
+
+    static String tick(Context ctx) {
+        synchronized (LOCK) {
+            ctx = ctx.getApplicationContext();
+            String res;
+            try {
+                res = doTick(ctx);
+            } catch (Throwable t) {
+                res = "ERR:" + t.getClass().getSimpleName();
+            }
+            lastState = res;
+            maybeNotify(ctx, res);
+            return res;
+        }
+    }
+
+    private static void maybeNotify(Context ctx, String state) {
+        if ("DEAD".equals(state)) {
+            try {
+                Notifier.info(ctx, "补丁点已失效", "游戏脚本结构变了，补丁已暂停，不会改动文件。");
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String doTick(Context ctx) {
+        BackendClient bc = BackendClient.open(ctx);
+        if (bc == null || !bc.ping()) return "NO_BACKEND";
+
+        long[] st = bc.stat(SCRIPT);
+        if (st == null) return "NO_SCRIPT";
+        String stamp = stampOf(st);
+
+        byte[] tail = bc.tail(GAME_LOG, LOG_TAIL_BYTES);
+        boolean busy = tail != null && GuardLogic.isPipelineBusy(GuardLogic.tailText(tail, LOG_TAIL_BYTES));
+
+        if (busy) {
+            if (cacheHit(ctx, stamp)) {
+                boolean ok = restoreFromBackup(ctx, bc);
+                clearStamp(ctx);
+                bc.rm(new File(bc.workRoot, "cur.bin").getAbsolutePath());
+                return ok ? "UPDATING_RESTORED" : "UPDATING_NO_BACKUP";
+            }
+            return "UPDATING";
+        }
+
+        if (cacheHit(ctx, stamp)) return "OK_CACHED";
+
+        // 开始打补丁：复制到 App 工作目录（后端 COPY 到自己的外部 files 下随机路径）
+        File cur = new File(bc.workRoot, "cur.bin");
+        File tmp = new File(bc.workRoot, "." + cur.getName() + "x");
+        readAndDel(bc, cur);
+        readAndDel(bc, tmp);
+        if (!bc.copy(SCRIPT, cur.getAbsolutePath())) return "COPY_FAIL";
+        if (!cur.exists()) return "COPY_FAIL";
+
+        NpkPatcher.Result r;
+        try {
+            r = NpkPatcher.patchFileSafe(cur);
+        } catch (Throwable t) {
+            cur.delete();
+            return "PATCH_ERR";
+        }
+
+        if (r.foundPoints == 0) {
+            cur.delete();
+            return "DEAD";
+        }
+        if (!(r.renderOk && r.settingOk)) {
+            cur.delete();
+            return "PATCH_PARTIAL";
+        }
+        if (!r.changed) {
+            // 已是补丁形态（例如重装后）：备份若空，反向还原副本重建原版条目备份，避免以后更新 md5 校验失败
+            try {
+                Locker lk = new Locker(ctx);
+                if (!lk.hasBackup()) {
+                    File inv = new File(bc.workRoot, "i.bin");
+                    copyLocal(cur, inv);
+                    if (NpkPatcher.unpatchFile(inv)) {
+                        java.util.List<Object[]> be = NpkPatcher.collectTargetEntries(inv);
+                        if (be != null && !be.isEmpty()) lk.storeBackups(stamp, be);
+                    }
+                    inv.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+            saveStamp(ctx, stamp);
+            cur.delete();
+            return "ALREADY_PATCHED";
+        }
+
+        // 真正改了条目：先存加密备份（被改条目的原始加密字节）
+        Locker locker = new Locker(ctx);
+        boolean backed = locker.storeBackups(stamp, r.backups);
+        if (!backed) {
+            cur.delete();
+            return "BACKUP_FAIL";
+        }
+        boolean wrote = bc.copy(cur.getAbsolutePath(), SCRIPT);
+        cur.delete();
+        if (!wrote) return "WRITE_FAIL";
+        long[] st2 = bc.stat(SCRIPT);
+        if (st2 == null) return "WRITE_UNCERTAIN";
+        saveStamp(ctx, stampOf(st2));
+        return "PATCHED";
+    }
+
+    /** 手动「还原原版」：用备份把脚本条目改回原版 */
+    static synchronized String forceRestore(Context ctx) {
+        ctx = ctx.getApplicationContext();
+        try {
+            BackendClient bc = BackendClient.open(ctx);
+            if (bc == null || !bc.ping()) return "NO_BACKEND";
+            boolean ok = restoreFromBackup(ctx, bc);
+            if (ok) clearStamp(ctx);
+            lastState = ok ? "RESTORED" : "RESTORE_FAIL";
+            return ok ? "OK" : "RESTORE_FAIL";
+        } catch (Throwable t) {
+            return "ERR:" + t.getClass().getSimpleName();
+        }
+    }
+
+    /** 用加密备份的原条目字节把脚本里的补丁回退成原版（更新前用） */
+    static boolean restoreFromBackup(Context ctx, BackendClient bc) {
+        Locker.BackupData bd = new Locker(ctx).loadBackups();
+        if (bd == null || bd.entries.isEmpty()) return false;
+        File rf = new File(bc.workRoot, "r.bin");
+        readAndDel(bc, rf);
+        if (!bc.copy(SCRIPT, rf.getAbsolutePath())) return false;
+        try {
+            RandomAccessFile raf = new RandomAccessFile(rf, "rw");
+            try {
+                long len = raf.length();
+                for (Object[] e : bd.entries) {
+                    int off = ((Integer) e[0]).intValue();
+                    byte[] dat = (byte[]) e[1];
+                    if (off < 0 || (long) off + dat.length > len) return false;
+                    raf.seek(off);
+                    raf.write(dat);
+                }
+            } finally {
+                raf.close();
+            }
+            boolean ok = bc.copy(rf.getAbsolutePath(), SCRIPT);
+            return ok;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            rf.delete();
+        }
+    }
+
+
+    private static void copyLocal(File src, File dst) throws Exception {
+        java.io.FileInputStream fi = new java.io.FileInputStream(src);
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(dst);
+        try {
+            byte[] buf = new byte[1 << 20];
+            int n;
+            while ((n = fi.read(buf)) > 0) fo.write(buf, 0, n);
+            fo.getFD().sync();
+        } finally {
+            fi.close();
+            fo.close();
+        }
+    }
+
+    private static void readAndDel(BackendClient bc, File f) {
+        try {
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {
+        }
+        try {
+            bc.rm(f.getAbsolutePath());
+        } catch (Throwable ignored) {
+        }
+    }
+}

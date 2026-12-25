@@ -1,0 +1,4 @@
+-keep class com.whale.eggy120.Bootstrap { public static *; }
+-dontwarn **
+-repackageclasses ''
+-allowaccessmodification
