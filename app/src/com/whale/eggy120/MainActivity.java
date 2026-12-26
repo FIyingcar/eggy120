@@ -252,14 +252,6 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18), dp(26), dp(18), dp(34));
         sv.addView(root, new ScrollView.LayoutParams(-1, -2));
 
-        // 头部
-        root.addView(text("egg120", 25, cText, true));
-        TextView sub = text("免 root · Shizuku / LSPosed 双通道 · 脚本补丁开关", 13, cSub, false);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-        slp.topMargin = dp(4);
-        sub.setLayoutParams(slp);
-        root.addView(sub);
-
         // 运行状态
         LinearLayout st = card();
         st.addView(text("运行状态", 13, cSub, true));
@@ -302,14 +294,6 @@ public final class MainActivity extends Activity {
             @Override public void onClick(View v) { onPrimary(); }
         });
         root.addView(btnPrimary);
-
-        TextView hint = text("首次点击会弹出 Shizuku 授权请求，允许后自动启动后台；然后点「开始补丁」开启守护，点「停止补丁」立刻还原原版并停止守护。", 12, cSub, false);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-        hlp.topMargin = dp(8);
-        hlp.leftMargin = dp(4);
-        hlp.rightMargin = dp(4);
-        hint.setLayoutParams(hlp);
-        root.addView(hint);
 
         // 快捷操作 2x2
         LinearLayout row1 = new LinearLayout(this);
