@@ -42,6 +42,9 @@ public final class LsposedHook {
 
     private static volatile boolean done = false;
     private static volatile String guardStamp = null;
+    /** 最近一次成功问到的开关值；App 短暂失联（90 秒内）时沿用，避免守卫误判成「关」把补丁还原掉 */
+    private static volatile int lastKnown = -1;
+    private static volatile long lastOkAt = 0L;
 
     private LsposedHook() {}
 
@@ -237,7 +240,15 @@ public final class LsposedHook {
             t.join(700);
         } catch (Throwable ignored) {
         }
-        return box[0];
+        int r = box[0];
+        long now = System.currentTimeMillis();
+        if (r >= 0) {
+            lastKnown = r;
+            lastOkAt = now;
+            return r;
+        }
+        if (lastKnown >= 0 && now - lastOkAt < 90000L) return lastKnown;
+        return -1;
     }
 
     private static int queryViaSocket() {

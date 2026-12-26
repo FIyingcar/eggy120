@@ -703,17 +703,18 @@ public final class MainActivity extends Activity {
     private void doStart() {
         if (busy) return;
         setBusy(true, "正在开启…");
-        try {
-            Intent si = new Intent(this, GuardService.class);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
-            else startService(si);
-        } catch (Throwable ignored) {
-        }
         exec.execute(new Runnable() {
             @Override public void run() {
                 String r;
                 try {
+                    // 先写开关（.s 的 en=1）再拉服务：服务 onStartCommand 会读开关，反了会立刻自杀
                     CoreBridge.setEnabled(MainActivity.this, true);
+                    try {
+                        Intent si = new Intent(MainActivity.this, GuardService.class);
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+                        else startService(si);
+                    } catch (Throwable ignored) {
+                    }
                     CoreBridge.startGuard(MainActivity.this);
                     CoreBridge.wake();
                     r = CoreBridge.tick(MainActivity.this);
@@ -741,6 +742,7 @@ public final class MainActivity extends Activity {
                 String r;
                 try {
                     CoreBridge.setEnabled(MainActivity.this, false);
+                    KeepAlive.stop(MainActivity.this);
                     CoreBridge.wake();
                     r = CoreBridge.forceRestore(MainActivity.this);
                 } catch (Throwable t) {

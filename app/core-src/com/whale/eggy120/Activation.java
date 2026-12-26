@@ -119,12 +119,21 @@ final class Activation {
         try {
             ctx = ctx.getApplicationContext();
             if (!authorized()) return "NO_AUTH";
-            BackendClient cur = BackendClient.open(ctx);
-            if (cur != null && cur.ping()) {
-                keepAlive(ctx);
-                return "OK";
+            // 总是重启后端，保证用上最新 b.jar（应用更新后旧进程可能还带着老逻辑）
+            // 注意：后端用 --nice-name 启动了，命令行只剩随机名，pkill -f 类名匹配不到；
+            // 这里按 /proc/<pid>/maps 里有没有 /data/local/tmp 的 jar 来认自家后端（命令行是单个无空格 token）。
+            sh("for p in /proc/[0-9]*; do grep -qa '/data/local/tmp/' $p/maps 2>/dev/null || continue; "
+                    + "c=$(tr -d '\\000' < $p/cmdline 2>/dev/null); "
+                    + "case \"$c\" in */*|*' '*) continue;; esac; "
+                    + "kill -9 ${p#/proc/} 2>/dev/null; done");
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException ignored) {
             }
             File root = Paths.ensureWork(ctx);
+            // 删掉旧 b.jar，让 ensureWork 从 assets 重新拷一份新的
+            new File(root, "b.jar").delete();
+            root = Paths.ensureWork(ctx);
             File pf = new File(root, "p");
             pf.delete();
             SharedPreferences sp = ctx.getSharedPreferences("st", Context.MODE_PRIVATE);

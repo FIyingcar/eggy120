@@ -81,6 +81,20 @@
 - 重装/清数据后**没有备份但脚本已是补丁版**：从补丁形态反向还原出原版副本，重建备份后再缓存戳。
 - 4 个补丁点全丢 → 停手并通知；4 点不完整 → 不写回。
 
+### 保活（划掉最近任务不退出，且**不弹界面**）
+
+- `GuardService` 是前台服务（常驻通知「egg120 守护中」）+ `START_STICKY` + `stopWithTask="false"`；
+  `onStartCommand` 读 `.s` 的 `en` 判断（不再用 SharedPreferences —— 本机 SP 不落盘，重启后读出来是 false，服务会立刻自杀）。
+- 划掉最近任务：`onTaskRemoved` 里尝试 `startForegroundService` 拉回服务并安排 1 秒后的闹钟兜底；
+  被系统回收：`START_STICKY` 重建服务；另加 **AlarmManager 60 秒心跳**（`KeepReceiver`）与 **JobScheduler 15 分钟兜底**（`GuardJobService`）——
+  只要 `en=1` 就把前台服务 + 回环端口 + 守卫线程拉回来，**全程不启动任何 Activity、不把界面拉到前台**。
+- 复活锚点：无障碍服务（系统绑定后 `onServiceConnected` 里若 `en=1` 也会拉起前台服务）与开机广播 `BootReceiver`。
+  系统「自启动」交给无障碍服务当入口，App 界面不再单独放自启动引导。
+- Shizuku 后端（`app_process`，b.jar）**只做文件操作服务，不再跑 watchdog、不再用 monkey 拉 App 界面**。
+- 用户点「停止补丁」：`en=0` + 取消闹钟/Job + `stopService` → 之后不再复活；系统里「强行停止」也会清掉闹钟和 Job，不会复活。
+- 系统设置里只需给「耗电管理 → 允许应用后台行为（不限制后台行为）」；加上「忽略电池优化」与无障碍即可。
+- LSPosed 通道的开关查询带 90 秒「上次已知值」粘性：App 短暂失联（被系统冻结/重启中）时沿用上次开关值，不会误判成「关」把补丁还原掉。
+
 ### 数据与隐蔽
 
 - **每次构建随机包名**（`com.<词><词>.<词>`），每次构建随机 Java 命名空间（manifest 组件类名随之随机）；

@@ -59,15 +59,8 @@ public final class Backend {
                 "/mnt/sdcard/Android/data/" + game + "/"
         }) allowedPrefixes.add(canon(p));
 
-        final String pkgF = pkg;
-        Thread wd = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                watchdog(pkgF);
-            }
-        }, "bg-wd");
-        wd.setDaemon(true);
-        wd.start();
+        // 不再跑 watchdog 拉界面：保活交给 App 自己的前台服务 / 无障碍 / 闹钟（都不弹 Activity）。
+        // 这个后端只做 App 活着时的文件操作服务。
 
         try {
             ServerSocket ss = new ServerSocket();
@@ -96,21 +89,6 @@ public final class Backend {
             }
         } catch (Throwable t) {
             System.exit(4);
-        }
-    }
-
-    private static void watchdog(String pkg) {
-        // 每 45 秒看 App 进程在不在；不在就拉起来（保活，uid 2000 的进程一般比 App 活得久）
-        while (true) {
-            try {
-                Thread.sleep(45000L);
-                boolean alive = execNoOut("/system/bin/sh", "-c", "pidof " + pkg + " >/dev/null 2>&1");
-                if (!alive) {
-                    execNoOut("/system/bin/sh", "-c",
-                            "monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1");
-                }
-            } catch (Throwable ignored) {
-            }
         }
     }
 

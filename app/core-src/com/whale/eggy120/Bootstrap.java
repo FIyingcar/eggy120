@@ -59,6 +59,10 @@ public final class Bootstrap {
         return GuardEngine.seenAt(c);
     }
 
+    public static void setSeenAt(Context c, long ts) {
+        GuardEngine.setSeenAt(c, ts);
+    }
+
     public static void cleanLegacy(Context c) {
         GuardEngine.cleanLegacy(c);
     }

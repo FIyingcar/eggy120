@@ -8,12 +8,11 @@ import android.net.Uri;
 import android.os.Bundle;
 
 import java.io.File;
-import java.io.FileOutputStream;
 
 /**
- * 只读状态查询通道：游戏进程里的 LSPosed 通道用它问「补丁开关开了没」。
+ * 只读状态查询通道：游戏进程里的 LSPosed 通道用它问「补丁开关开了没」（备路；主路是 LoopServer 回环端口）。
  * 只有 "q" 一个方法：返回补丁开关状态，并顺带记录「LSPosed 通道最近触发时间」；不接受任何写操作。
- * 状态文件 = filesDir/.s（每行 k=v，和核心 Kv 同一份）：读 en，更新 ls。
+ * 开关读 filesDir/.s 的 en；「最近触发」交给核心 Kv 去写（同一个写入口，避免两边各写各的把 .s 写坏）。
  */
 public final class EggProvider extends ContentProvider {
 
@@ -40,18 +39,17 @@ public final class EggProvider extends ContentProvider {
         return b;
     }
 
-    /** 读补丁开关，并顺带把「最近触发时间」写进 .s（最多 60 秒一次） */
+    /** 读补丁开关；顺带让核心把「最近触发时间」写进 .s（最多 3 秒一次） */
     static boolean queryEnabled(Context c) {
         try {
-            File dir = c.getFilesDir();
-            File f = new File(dir, STATE_NAME);
-            java.util.LinkedHashMap<String, String> m = readMap(f);
-            boolean en = "1".equals(m.get("en"));
+            boolean en = readEnabled(c);
             long now = System.currentTimeMillis();
             if (now - lastSeenWrite > 3000L) {
                 lastSeenWrite = now;
-                m.put("ls", String.valueOf(now));
-                writeMap(dir, m);
+                try {
+                    CoreBridge.setSeenAt(c, now);
+                } catch (Throwable ignored) {
+                }
             }
             return en;
         } catch (Throwable ignored) {
@@ -59,42 +57,28 @@ public final class EggProvider extends ContentProvider {
         }
     }
 
-    private static java.util.LinkedHashMap<String, String> readMap(File f) {
-        java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<>();
-        try {
-            if (!f.exists()) return m;
-            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
-            for (String ln : new String(b, "UTF-8").split("\n")) {
-                int i = ln.indexOf('=');
-                if (i <= 0) continue;
-                m.put(ln.substring(0, i), ln.substring(i + 1));
-            }
-        } catch (Throwable ignored) {
-        }
-        return m;
-    }
-
-    private static void writeMap(File dir, java.util.LinkedHashMap<String, String> m) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            for (java.util.Map.Entry<String, String> e : m.entrySet()) {
-                sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
-            }
-            File f = new File(dir, STATE_NAME);
-            File tmp = new File(dir, "." + STATE_NAME + "x");
-            FileOutputStream fo = new FileOutputStream(tmp);
+    private static boolean readEnabled(Context c) {
+        File f = new File(c.getFilesDir(), STATE_NAME);
+        for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                fo.write(sb.toString().getBytes("UTF-8"));
-                fo.getFD().sync();
-            } finally {
-                fo.close();
+                if (f.exists()) {
+                    byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+                    for (String ln : new String(b, "UTF-8").split("\n")) {
+                        int i = ln.indexOf('=');
+                        if (i <= 0) continue;
+                        if ("en".equals(ln.substring(0, i))) return "1".equals(ln.substring(i + 1).trim());
+                    }
+                    return false;
+                }
+            } catch (Throwable ignored) {
             }
-            if (!tmp.renameTo(f)) {
-                f.delete();
-                tmp.renameTo(f);
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                break;
             }
-        } catch (Throwable ignored) {
         }
+        return false;
     }
 
     @Override

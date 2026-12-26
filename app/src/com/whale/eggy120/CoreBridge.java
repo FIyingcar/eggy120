@@ -189,6 +189,10 @@ final class CoreBridge {
         return r instanceof Long ? ((Long) r) : 0L;
     }
 
+    static void setSeenAt(Context ctx, long ts) {
+        call(ctx, "setSeenAt", new Class[]{Context.class, long.class}, ctx, ts);
+    }
+
     static void cleanLegacy(Context ctx) {
         call(ctx, "cleanLegacy", new Class[]{Context.class}, ctx);
     }
