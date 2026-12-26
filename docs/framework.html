@@ -5,172 +5,266 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>egg120 当前框架图</title>
 <style>
-  :root{--bg:#0e1117;--panel:#161b24;--panel2:#1c2330;--line:#2b3444;--text:#e6e9ef;--sub:#9aa6b8;--accent:#6ea8fe;--green:#5fd39a;--amber:#f0b85c;--red:#f2777a;--purple:#b48ef0;}
+  :root{--bg:#0e1117;--panel:#121722;--panel2:#1b2433;--line:#2b3444;--text:#e6e9ef;--sub:#9aa6b8;--accent:#6ea8fe;--green:#5fd39a;--amber:#f0b85c;--red:#f2777a;}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;padding:28px 22px 40px}
-  h1{font-size:20px;margin:0 0 4px;font-weight:600}
-  .sub{color:var(--sub);font-size:13px;margin-bottom:18px}
-  .wrap{max-width:1280px;margin:0 auto}
-  svg{width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--line);border-radius:14px}
-  .legend{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0 22px;color:var(--sub);font-size:12.5px}
-  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
-  table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0 20px}
-  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
-  th{background:var(--panel2);color:var(--sub);font-weight:600}
-  code{background:#11161f;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-family:Consolas,monospace;font-size:12px;color:#cfe0ff}
-  h2{font-size:15px;margin:22px 0 8px;color:var(--accent)}
-  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-  @media(max-width:900px){.cols{grid-template-columns:1fr}}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;padding:34px 28px 56px}
+  .wrap{max-width:1800px;margin:0 auto}
+  h1{font-size:28px;margin:0 0 6px;font-weight:600}
+  .sub{color:var(--sub);font-size:16px;margin-bottom:26px}
+  svg{width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--line);border-radius:18px;margin-bottom:26px}
+  h2{font-size:22px;margin:30px 0 12px;color:var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:16px;margin:8px 0 26px}
+  th,td{border:1px solid var(--line);padding:11px 14px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:var(--sub);font-weight:600;white-space:nowrap}
+  code{background:#11161f;border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-family:Consolas,monospace;font-size:14px;color:#cfe0ff}
+  .legend{display:flex;flex-wrap:wrap;gap:22px;margin:2px 0 26px;color:var(--sub);font-size:15px}
+  .legend i{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:8px;vertical-align:-2px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>egg120 当前框架（v1.2 / versionCode 3）</h1>
+  <h1>egg120 当前框架（v1.2 / versionCode 3 · 加固版）</h1>
   <div class="sub">包名 com.velvetzephyr.quiver · Java 命名空间 com.emberfreesia.aurora · 模块 id = App 包名（LSPosed legacy 模块）</div>
 
-<svg viewBox="0 0 1240 900" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, PingFang SC, sans-serif">
-  <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fb3ff"/></marker>
-    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5fd39a"/></marker>
-    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0b85c"/></marker>
-  </defs>
+  <!-- ============ 图 1：组件总览 ============ -->
+  <h2>一、组件总览</h2>
+  <svg viewBox="0 0 1760 1120" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, PingFang SC, sans-serif">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fb3ff"/></marker>
+      <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5fd39a"/></marker>
+      <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0b85c"/></marker>
+    </defs>
 
-  <!-- App process -->
-  <rect x="24" y="24" width="560" height="470" rx="14" fill="#121722" stroke="#2b3444"/>
-  <text x="44" y="52" fill="#e6e9ef" font-size="15" font-weight="600">App 进程（com.velvetzephyr.quiver）</text>
-  <text x="44" y="72" fill="#9aa6b8" font-size="12">主 dex（R8 混淆） + 加密 core.dex（DexClassLoader）</text>
+    <!-- App 进程 -->
+    <rect x="30" y="24" width="620" height="668" rx="18" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="58" y="66" fill="#e6e9ef" font-size="22" font-weight="600">App 进程（com.velvetzephyr.quiver）</text>
+    <text x="58" y="94" fill="#9aa6b8" font-size="15">主 dex（R8 混淆） + 加密 core.dex（内存加载）</text>
 
-  <rect x="44" y="88" width="248" height="64" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="60" y="112" fill="#e6e9ef" font-size="13" font-weight="600">MainActivity</text>
-  <text x="60" y="131" fill="#9aa6b8" font-size="11.5">状态卡（Shizuku / LSPosed / 后台 / 脚本）</text>
-  <text x="60" y="145" fill="#9aa6b8" font-size="11.5">开始补丁 · 停止补丁 · 启动游戏 · 清理备份</text>
+    <rect x="58" y="116" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="76" y="146" fill="#e6e9ef" font-size="17" font-weight="600">MainActivity</text>
+    <text x="76" y="170" fill="#9aa6b8" font-size="13">状态卡（Shizuku / LSPosed / 后台 / 脚本）</text>
+    <text x="76" y="190" fill="#9aa6b8" font-size="13">开始补丁 · 停止补丁 · 启动游戏 · 清理</text>
 
-  <rect x="312" y="88" width="252" height="64" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="328" y="112" fill="#e6e9ef" font-size="13" font-weight="600">GuardService（前台服务）</text>
-  <text x="328" y="131" fill="#9aa6b8" font-size="11.5">START_STICKY · stopWithTask=false</text>
-  <text x="328" y="145" fill="#9aa6b8" font-size="11.5">读 .s[en] 判活；拉起守卫线程与回环端口</text>
+    <rect x="352" y="116" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="370" y="146" fill="#e6e9ef" font-size="17" font-weight="600">GuardService（前台服务）</text>
+    <text x="370" y="170" fill="#9aa6b8" font-size="13">START_STICKY · stopWithTask=false</text>
+    <text x="370" y="190" fill="#9aa6b8" font-size="13">读 .s[en] 判活；起守卫线程与回环端口</text>
 
-  <rect x="44" y="166" width="248" height="62" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="60" y="189" fill="#e6e9ef" font-size="13" font-weight="600">LoopServer（127.0.0.1:47321）</text>
-  <text x="60" y="207" fill="#9aa6b8" font-size="11.5">收 "q" → 回 "e=1/e=0"；顺手写 ls</text>
-  <text x="60" y="220" fill="#9aa6b8" font-size="11.5">LSPosed 通道问开关的主路（不受包可见性限制）</text>
+    <rect x="58" y="226" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="76" y="256" fill="#e6e9ef" font-size="17" font-weight="600">LoopServer（127.0.0.1:47321）</text>
+    <text x="76" y="280" fill="#9aa6b8" font-size="13">收 "q" → 回 "e=1 / e=0"</text>
+    <text x="76" y="300" fill="#9aa6b8" font-size="13">LSPosed 通道问开关的唯一通道</text>
 
-  <rect x="312" y="166" width="252" height="62" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="328" y="189" fill="#e6e9ef" font-size="13" font-weight="600">KeepAlive / KeepReceiver / GuardJobService</text>
-  <text x="328" y="207" fill="#9aa6b8" font-size="11.5">AlarmManager 60s 心跳 + JobScheduler 15min</text>
-  <text x="328" y="220" fill="#9aa6b8" font-size="11.5">只拉服务/线程/端口，不启动任何 Activity</text>
+    <rect x="352" y="226" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="370" y="256" fill="#e6e9ef" font-size="17" font-weight="600">KeepAlive · KeepReceiver · Job</text>
+    <text x="370" y="280" fill="#9aa6b8" font-size="13">AlarmManager 60s 心跳 + JobScheduler 15min</text>
+    <text x="370" y="300" fill="#9aa6b8" font-size="13">只拉服务/线程/端口，不启动任何 Activity</text>
 
-  <rect x="44" y="242" width="248" height="58" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="60" y="265" fill="#e6e9ef" font-size="13" font-weight="600">EggProvider（content://&lt;pkg&gt;.s）</text>
-  <text x="60" y="283" fill="#9aa6b8" font-size="11.5">只读 call("q")，LSPosed 查询备路</text>
+    <rect x="58" y="336" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="76" y="366" fill="#e6e9ef" font-size="17" font-weight="600">EggyA11yService</text>
+    <text x="76" y="390" fill="#9aa6b8" font-size="13">无障碍「egg120自启动」= 自启动入口</text>
+    <text x="76" y="410" fill="#9aa6b8" font-size="13">系统绑定 → 起服务 + 唤醒守卫</text>
 
-  <rect x="312" y="242" width="252" height="58" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="328" y="265" fill="#e6e9ef" font-size="13" font-weight="600">EggyA11yService（egg120自启动）</text>
-  <text x="328" y="283" fill="#9aa6b8" font-size="11.5">系统绑定 → 起服务 + 唤醒守卫；游戏窗口出现触发</text>
+    <rect x="352" y="336" width="270" height="92" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="370" y="366" fill="#e6e9ef" font-size="17" font-weight="600">CoreBridge（壳加载器）</text>
+    <text x="370" y="390" fill="#9aa6b8" font-size="13">验签 + 反调试 → 解密 d.dat</text>
+    <text x="370" y="410" fill="#9aa6b8" font-size="13">InMemoryDexClassLoader 内存加载</text>
 
-  <rect x="44" y="312" width="248" height="52" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="60" y="334" fill="#e6e9ef" font-size="13" font-weight="600">CoreBridge（壳加载器）</text>
-  <text x="60" y="352" fill="#9aa6b8" font-size="11.5">解密 assets/d.dat → code_cache → 反射 Bootstrap</text>
+    <rect x="58" y="446" width="564" height="146" rx="12" fill="#16202b" stroke="#3f6b55" stroke-width="1.5"/>
+    <text x="76" y="474" fill="#5fd39a" font-size="17" font-weight="600">core.dex（AES-128-GCM，运行时内存加载，不落盘）</text>
+    <text x="76" y="498" fill="#c8d3e3" font-size="13.5">GuardRuntime（20s 守卫） · GuardEngine（tick / status / forceRestore）</text>
+    <text x="76" y="520" fill="#c8d3e3" font-size="13.5">GuardLogic（日志判更新） · NpkPatcher（4 补丁点 / looksPatched / unpatchFile）</text>
+    <text x="76" y="542" fill="#c8d3e3" font-size="13.5">Locker（5 随机文件 AES-GCM 备份） · Kv（.s 单写入口） · Paths · BackendClient</text>
+    <text x="76" y="564" fill="#c8d3e3" font-size="13.5">Activation（Shizuku 授权 / deploy / keepAlive） · Bootstrap（反射入口）</text>
 
-  <rect x="312" y="312" width="252" height="52" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="328" y="334" fill="#e6e9ef" font-size="13" font-weight="600">XposedEntry（legacy 入口）</text>
-  <text x="328" y="352" fill="#9aa6b8" font-size="11.5">assets/xposed_init 指向；仅本 APK 的模块身份</text>
+    <rect x="58" y="604" width="564" height="66" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="76" y="628" fill="#e6e9ef" font-size="15" font-weight="600">XposedEntry（legacy 入口）+ xp 包副本（LsposedHook / NpkPatcher / GuardLogic）</text>
+    <text x="76" y="650" fill="#9aa6b8" font-size="13">assets/xposed_init 指向；不写 META-INF/xposed/*；主 dex 里的 xp 副本供游戏进程加载</text>
 
-  <rect x="44" y="382" width="520" height="92" rx="10" fill="#16202b" stroke="#3f6b55"/>
-  <text x="60" y="404" fill="#5fd39a" font-size="13" font-weight="600">core.dex（AES-128-GCM 加密，运行时解密）</text>
-  <text x="60" y="424" fill="#c8d3e3" font-size="11.5">GuardRuntime（20s 守卫循环） · GuardEngine（tick/status/forceRestore/setEnabled） · GuardLogic（日志判更新）</text>
-  <text x="60" y="442" fill="#c8d3e3" font-size="11.5">NpkPatcher（4 补丁点 / looksPatched / unpatchFile） · Locker（5 随机文件 AES-GCM 备份） · Kv（.s 状态文件）</text>
-  <text x="60" y="460" fill="#c8d3e3" font-size="11.5">Activation（Shizuku 授权 / deploy / keepAlive） · Paths · BackendClient · Bootstrap（对外反射入口）</text>
+    <!-- Shizuku 后端 -->
+    <rect x="700" y="24" width="470" height="300" rx="18" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="728" y="66" fill="#e6e9ef" font-size="22" font-weight="600">Shizuku 后端 b.jar</text>
+    <text x="728" y="94" fill="#9aa6b8" font-size="15">app_process（root / shell）</text>
+    <rect x="728" y="114" width="414" height="190" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="748" y="144" fill="#e6e9ef" font-size="16" font-weight="600">assets/b.jar → /data/local/tmp/&lt;随机&gt;.jar</text>
+    <text x="748" y="170" fill="#c8d3e3" font-size="14">--nice-name 随机进程名</text>
+    <text x="748" y="196" fill="#c8d3e3" font-size="14">127.0.0.1 随机端口 + 256-bit token</text>
+    <text x="748" y="222" fill="#c8d3e3" font-size="14">白名单文件操作 STAT / TAIL / COPY / RM</text>
+    <text x="748" y="248" fill="#c8d3e3" font-size="14">路径限定：游戏外置目录 + App 外部工作目录</text>
+    <text x="748" y="276" fill="#f2777a" font-size="14">无 watchdog：不再用 monkey 拉 App 界面</text>
+    <text x="748" y="298" fill="#9aa6b8" font-size="13">deploy 按 /proc/&lt;pid&gt;/maps 清掉自家旧后端</text>
 
-  <rect x="44" y="486" width="248" height="0" fill="none"/>
+    <!-- LSPosed 通道 -->
+    <rect x="1210" y="24" width="520" height="668" rx="18" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="1238" y="66" fill="#e6e9ef" font-size="22" font-weight="600">游戏进程（com.netease.party）</text>
+    <text x="1238" y="94" fill="#9aa6b8" font-size="15">LSPosed v2.2.1 → legacy 模块入口</text>
 
-  <!-- State file -->
-  <rect x="44" y="524" width="520" height="104" rx="12" fill="#1a1f2b" stroke="#5a4a2a"/>
-  <text x="62" y="548" fill="#f0b85c" font-size="13" font-weight="600">状态文件 filesDir/.s（Kv，单写入口）</text>
-  <text x="62" y="568" fill="#c8d3e3" font-size="11.5">en=1/0 补丁开关（两通道共用） · ls=最近触发毫秒时间戳 · p0..p4 / q0,q3,q4 私有备份仓 5 文件路径与盐</text>
-  <text x="62" y="586" fill="#c8d3e3" font-size="11.5">本机 SharedPreferences 不落盘 → 全部状态直接写文件；EggProvider 不再自己写 .s</text>
-  <text x="62" y="604" fill="#9aa6b8" font-size="11.5">原版 script.npk sha1 832e5f35… · 补丁版 sha1 cc69300e…（同一脚本 unpatch ↔ patch 字节可逆）</text>
+    <rect x="1238" y="116" width="464" height="96" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="1256" y="146" fill="#e6e9ef" font-size="17" font-weight="600">XposedEntry.handleLoadPackage</text>
+    <text x="1256" y="170" fill="#c8d3e3" font-size="13.5">manifest: xposedmodule / xposedminversion</text>
+    <text x="1256" y="192" fill="#c8d3e3" font-size="13.5">assets/xposed_init → 入口类（keep 原名）</text>
 
-  <!-- Shizuku backend -->
-  <rect x="640" y="24" width="576" height="196" rx="14" fill="#121722" stroke="#2b3444"/>
-  <text x="660" y="52" fill="#e6e9ef" font-size="15" font-weight="600">Shizuku 后端（app_process，root/shell）</text>
-  <rect x="660" y="70" width="536" height="132" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="678" y="94" fill="#e6e9ef" font-size="13" font-weight="600">assets/b.jar → /data/local/tmp/&lt;随机&gt;.jar → --nice-name 随机名</text>
-  <text x="678" y="114" fill="#c8d3e3" font-size="11.5">127.0.0.1 随机端口 + 256-bit token；只做白名单文件操作 STAT / TAIL / COPY / RM</text>
-  <text x="678" y="132" fill="#c8d3e3" font-size="11.5">路径限定：游戏外置目录 + App 外部 files 工作目录；不开放通用 shell</text>
-  <text x="678" y="150" fill="#f2777a" font-size="11.5">已删除 watchdog：不再用 monkey 拉 App 界面（之前“清后台弹前台”的元凶）</text>
-  <text x="678" y="168" fill="#9aa6b8" font-size="11.5">deploy 时按 /proc/&lt;pid&gt;/maps 认自家旧后端并 kill（nice-name 导致 pkill -f 类名失效）</text>
-  <text x="678" y="186" fill="#9aa6b8" font-size="11.5">Activation.keepAlive：deviceidle whitelist、appops RUN_ANY_IN_BACKGROUND、standby active</text>
+    <rect x="1238" y="232" width="464" height="130" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="1256" y="262" fill="#e6e9ef" font-size="17" font-weight="600">LsposedHook（挂 Application.onCreate after）</text>
+    <text x="1256" y="286" fill="#c8d3e3" font-size="13.5">StubApp / NtSdkApplication 的 onCreate 拿 Context</text>
+    <text x="1256" y="308" fill="#c8d3e3" font-size="13.5">queryState：子线程 ≤700ms 连 127.0.0.1:47321</text>
+    <text x="1256" y="330" fill="#c8d3e3" font-size="13.5">三态 1/0/-1（-1 不动文件）；成功值 90s 粘性</text>
+    <text x="1256" y="350" fill="#c8d3e3" font-size="13.5">en=1 同步 apply + 20s 守卫；en=0 若补丁版则 unpatch</text>
 
-  <!-- LSPosed / game process -->
-  <rect x="640" y="248" width="576" height="380" rx="14" fill="#121722" stroke="#2b3444"/>
-  <text x="660" y="276" fill="#e6e9ef" font-size="15" font-weight="600">游戏进程（com.netease.party）· LSPosed 通道</text>
-  <rect x="660" y="292" width="536" height="74" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="678" y="315" fill="#e6e9ef" font-size="13" font-weight="600">LSPosed v2.2.1 → XposedEntry.handleLoadPackage</text>
-  <text x="678" y="334" fill="#c8d3e3" font-size="11.5">legacy 模块：manifest 有 xposedmodule/xposedminversion + assets/xposed_init（不写 META-INF/xposed/*）</text>
-  <text x="678" y="352" fill="#c8d3e3" font-size="11.5">stub 签名与运行时一致：findAndHookMethod 返回 XC_MethodHook.Unhook</text>
-  <rect x="660" y="380" width="536" height="88" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="678" y="403" fill="#e6e9ef" font-size="13" font-weight="600">LsposedHook（xp 包，primary dex 副本）</text>
-  <text x="678" y="422" fill="#c8d3e3" font-size="11.5">挂 Application.onCreate after → StubApp/NtSdkApplication 拿到 Context</text>
-  <text x="678" y="440" fill="#c8d3e3" font-size="11.5">queryState：子线程 700ms 内先 LoopServer socket 再 EggProvider；三态 1/0/-1，90s 粘性沿用上次值</text>
-  <text x="678" y="458" fill="#c8d3e3" font-size="11.5">en=1：同步 apply（dry 看 changed）→ 起 20s 守卫；en=0：若补丁版则 unpatch 还原；-1：什么都不动</text>
-  <rect x="660" y="482" width="536" height="60" rx="10" fill="#1b2433" stroke="#3b4c66"/>
-  <text x="678" y="505" fill="#e6e9ef" font-size="13" font-weight="600">xp.NpkPatcher + xp.GuardLogic（无痕）</text>
-  <text x="678" y="523" fill="#c8d3e3" font-size="11.5">不写 .eggy120_orig / .eggy120_cache；还原用 unpatchFile 反向还原回官方原版字节</text>
-  <rect x="660" y="556" width="536" height="56" rx="10" fill="#16202b" stroke="#3f6b55"/>
-  <text x="678" y="579" fill="#5fd39a" font-size="13" font-weight="600">/sdcard/Android/data/com.netease.party/files/NeoX/Documents/script.npk</text>
-  <text x="678" y="598" fill="#c8d3e3" font-size="11.5">4 补丁点：_high_fps_120、ALLOW_120_NON_PC、_refresh_fps_set 两处早退、FPS_MODE 选项表</text>
+    <rect x="1238" y="382" width="464" height="96" rx="12" fill="#16202b" stroke="#3f6b55" stroke-width="1.5"/>
+    <text x="1256" y="412" fill="#5fd39a" font-size="17" font-weight="600">xp.NpkPatcher + xp.GuardLogic（无痕）</text>
+    <text x="1256" y="436" fill="#c8d3e3" font-size="13.5">不写 .eggy120_orig / .eggy120_cache / .eggy120_tmp</text>
+    <text x="1256" y="458" fill="#c8d3e3" font-size="13.5">还原 = unpatchFile 反向还原回官方原版字节</text>
 
-  <!-- Arrows -->
-  <line x1="168" y1="152" x2="168" y2="164" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="438" y1="152" x2="438" y2="164" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="292" y1="197" x2="310" y2="197" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="168" y1="300" x2="168" y2="310" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="438" y1="300" x2="438" y2="310" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="168" y1="364" x2="168" y2="380" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
-  <line x1="438" y1="364" x2="438" y2="380" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
-  <line x1="300" y1="474" x2="300" y2="522" stroke="#f0b85c" stroke-width="1.6" marker-end="url(#ao)"/>
-  <line x1="580" y1="440" x2="638" y2="440" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
-  <text x="586" y="432" fill="#5fd39a" font-size="11">COY/RM</text>
-  <line x1="700" y1="220" x2="700" y2="246" stroke="#8fb3ff" stroke-width="1.6" marker-end="url(#a)"/>
-  <line x1="1000" y1="492" x2="1000" y2="554" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
-  <line x1="660" y1="410" x2="566" y2="197" stroke="#f0b85c" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ao)"/>
-  <text x="520" y="252" fill="#f0b85c" font-size="11">socket 47321</text>
-  <line x1="660" y1="446" x2="566" y2="270" stroke="#9aa6b8" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#a)"/>
-  <text x="566" y="292" fill="#9aa6b8" font-size="11">provider 备路</text>
+    <rect x="1238" y="498" width="464" height="166" rx="12" fill="#16202b" stroke="#3f6b55" stroke-width="1.5"/>
+    <text x="1256" y="528" fill="#5fd39a" font-size="16.5" font-weight="600">/sdcard/Android/data/com.netease.party/files/</text>
+    <text x="1256" y="550" fill="#5fd39a" font-size="16.5" font-weight="600">NeoX/Documents/script.npk</text>
+    <text x="1256" y="578" fill="#c8d3e3" font-size="13.5">4 补丁点：_high_fps_120、ALLOW_120_NON_PC、</text>
+    <text x="1256" y="600" fill="#c8d3e3" font-size="13.5">_refresh_fps_set 两处早退、FPS_MODE 选项表插「高」</text>
+    <text x="1256" y="628" fill="#9aa6b8" font-size="13.5">原版 sha1 832e5f35…  ↔  补丁版 sha1 cc69300e…</text>
+    <text x="1256" y="650" fill="#9aa6b8" font-size="13.5">（同一脚本 patch ↔ unpatch 字节可逆）</text>
 
-  <!-- keepalive strip -->
-  <rect x="24" y="656" width="1192" height="110" rx="14" fill="#121722" stroke="#2b3444"/>
-  <text x="44" y="684" fill="#e6e9ef" font-size="15" font-weight="600">保活链（全部不弹界面，只保后台服务/线程/端口）</text>
-  <text x="44" y="708" fill="#c8d3e3" font-size="12">前台服务（常驻通知）+ START_STICKY + stopWithTask=false → onTaskRemoved 拉回服务 + 1s 闹钟兜底</text>
-  <text x="44" y="728" fill="#c8d3e3" font-size="12">AlarmManager 60s 心跳（KeepReceiver） + JobScheduler 15min（GuardJobService） + 无障碍 onServiceConnected + BOOT_COMPLETED</text>
-  <text x="44" y="748" fill="#9aa6b8" font-size="12">停止补丁 → en=0 + KeepAlive.stop（取消闹钟/Job）+ stopService + forceRestore；系统「强行停止」→ 闹钟/Job 被清，不再复活</text>
+    <!-- 箭头 -->
+    <line x1="193" y1="208" x2="193" y2="224" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#a)"/>
+    <line x1="193" y1="318" x2="193" y2="334" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#a)"/>
+    <line x1="487" y1="208" x2="487" y2="224" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#a)"/>
+    <line x1="487" y1="318" x2="487" y2="334" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#a)"/>
+    <line x1="193" y1="428" x2="193" y2="444" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
+    <line x1="487" y1="428" x2="487" y2="444" stroke="#5fd39a" stroke-width="1.8" marker-end="url(#ag)"/>
 
-  <!-- bottom summary -->
-  <rect x="24" y="784" width="1192" height="96" rx="14" fill="#121722" stroke="#2b3444"/>
-  <text x="44" y="810" fill="#e6e9ef" font-size="14" font-weight="600">两条通道共用：同一个开关 .s[en] · 同一套补丁引擎 NpkPatcher · 都幂等（已补零改动、更新中先还原、结束 +5s 再补）</text>
-  <text x="44" y="834" fill="#9aa6b8" font-size="12">Shizuku 通道：App 进程守卫（20s）经 b.jar 改游戏目录；LSPosed 通道：游戏进程内同步改（Application.onCreate after），守卫 20s</text>
-  <text x="44" y="856" fill="#9aa6b8" font-size="12">无 Shizuku 也能用 LSPosed；无 LSPosed 也能用 Shizuku；两者同时开不冲突</text>
-</svg>
+    <!-- 状态文件 -->
+    <rect x="30" y="716" width="1140" height="164" rx="18" fill="#1a1f2b" stroke="#5a4a2a" stroke-width="1.5"/>
+    <text x="58" y="756" fill="#f0b85c" font-size="21" font-weight="600">状态文件 filesDir/.s（Kv 单写入口）</text>
+    <text x="58" y="790" fill="#c8d3e3" font-size="15">en=1/0 补丁开关（两条通道共用） · ls=最近触发毫秒时间戳 · p0..p4 / q0,q3,q4 私有备份仓路径与盐</text>
+    <text x="58" y="820" fill="#c8d3e3" font-size="15">本机 SharedPreferences 不落盘 → 全部状态直接写文件；LoopServer 只读 .s，写 ls 走 CoreBridge.setSeenAt → Kv</text>
+    <text x="58" y="850" fill="#9aa6b8" font-size="14">没有备份也能还原：Locker 备份优先；无备份走 NpkPatcher.unpatchFile 反向还原</text>
+
+    <!-- 双通道共享 -->
+    <rect x="1210" y="716" width="520" height="164" rx="18" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="1238" y="756" fill="#e6e9ef" font-size="21" font-weight="600">两条通道共用</text>
+    <text x="1238" y="790" fill="#c8d3e3" font-size="15">同一个开关 .s[en] · 同一套补丁引擎 NpkPatcher</text>
+    <text x="1238" y="820" fill="#c8d3e3" font-size="15">都幂等：已补零改动 / 更新中先还原 / 结束 +5s 再补</text>
+    <text x="1238" y="850" fill="#9aa6b8" font-size="14">Shizuku 改：App 进程守卫 20s；LSPosed 改：游戏进程内</text>
+
+    <!-- 连接：socket / 后端 / 写回 -->
+    <path d="M328 327 L640 327 L640 340 L1234 340" fill="none" stroke="#f0b85c" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ao)"/>
+    <text x="690" y="366" fill="#f0b85c" font-size="15">socket 127.0.0.1:47321（"q" → "e=1 / e=0"）</text>
+
+    <path d="M622 540 L700 250" fill="none" stroke="#5fd39a" stroke-width="2" marker-end="url(#ag)"/>
+    <text x="640" y="440" fill="#5fd39a" font-size="14">COPY / STAT / TAIL / RM</text>
+
+    <path d="M1170 250 L1238 560" fill="none" stroke="#5fd39a" stroke-width="2" marker-end="url(#ag)"/>
+    <text x="1000" y="520" fill="#5fd39a" font-size="14">写回 script.npk</text>
+
+    <!-- 保活链 -->
+    <rect x="30" y="910" width="1700" height="186" rx="18" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="58" y="950" fill="#e6e9ef" font-size="21" font-weight="600">保活链（只保后台服务/线程/端口，不启动任何 Activity）</text>
+    <text x="58" y="986" fill="#c8d3e3" font-size="15">前台服务（常驻通知）+ START_STICKY + stopWithTask=false → onTaskRemoved 拉回服务 + 1s 闹钟兜底</text>
+    <text x="58" y="1016" fill="#c8d3e3" font-size="15">AlarmManager 60s 心跳（KeepReceiver）+ JobScheduler 15min（GuardJobService）+ 无障碍 onServiceConnected + BOOT_COMPLETED</text>
+    <text x="58" y="1046" fill="#9aa6b8" font-size="14">停止补丁 → en=0 + KeepAlive.stop（取消闹钟/Job）+ stopService + forceRestore；系统「强行停止」→ 闹钟/Job 被清，不再复活</text>
+    <text x="58" y="1076" fill="#9aa6b8" font-size="14">系统设置：耗电管理「允许应用后台行为」+ 忽略电池优化 + 自启动（由无障碍服务当入口，界面不单设入口）</text>
+  </svg>
 
   <div class="legend">
     <span><i style="background:#8fb3ff"></i>控制 / 调用</span>
     <span><i style="background:#5fd39a"></i>文件读写 / 补丁</span>
     <span><i style="background:#f0b85c"></i>状态文件 / 回环查询</span>
-    <span><i style="background:#9aa6b8"></i>备路</span>
   </div>
 
-  <h2>关键技术细节</h2>
+  <!-- ============ 图 2：两条通道的时序 ============ -->
+  <h2>二、两条通道的时序</h2>
+  <svg viewBox="0 0 1760 640" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, PingFang SC, sans-serif">
+    <defs>
+      <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fb3ff"/></marker>
+    </defs>
+
+    <text x="40" y="46" fill="#e6e9ef" font-size="21" font-weight="600">A. 用户点「开始补丁」（App / Shizuku 通道）</text>
+    <rect x="40" y="66" width="250" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="58" y="98" fill="#e6e9ef" font-size="16" font-weight="600">① 点开始补丁</text>
+    <text x="58" y="122" fill="#c8d3e3" font-size="13.5">setEnabled(true) → .s en=1</text>
+    <text x="58" y="142" fill="#c8d3e3" font-size="13.5">起前台服务 + 守卫线程</text>
+
+    <rect x="330" y="66" width="270" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="348" y="98" fill="#e6e9ef" font-size="16" font-weight="600">② tick：读 log.txt 判更新</text>
+    <text x="348" y="122" fill="#c8d3e3" font-size="13.5">更新中 → 还原原版，等结束 +5s</text>
+    <text x="348" y="142" fill="#c8d3e3" font-size="13.5">不在更新 → 继续 ③</text>
+
+    <rect x="640" y="66" width="290" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="658" y="98" fill="#e6e9ef" font-size="16" font-weight="600">③ COPY 到工作副本 → 打补丁</text>
+    <text x="658" y="122" fill="#c8d3e3" font-size="13.5">4 点全中才写回；Locker 存原条目备份</text>
+    <text x="658" y="142" fill="#c8d3e3" font-size="13.5">cache 戳命中不再搬 60MB</text>
+
+    <rect x="970" y="66" width="290" height="86" rx="12" fill="#16202b" stroke="#3f6b55"/>
+    <text x="988" y="98" fill="#5fd39a" font-size="16" font-weight="600">④ 经 b.jar 写回 script.npk</text>
+    <text x="988" y="122" fill="#c8d3e3" font-size="13.5">20 秒守卫循环：戳变重打 / 更新还原</text>
+    <text x="988" y="142" fill="#c8d3e3" font-size="13.5">4 点全丢 → 停手</text>
+
+    <rect x="1300" y="66" width="420" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="1318" y="98" fill="#e6e9ef" font-size="16" font-weight="600">停止补丁</text>
+    <text x="1318" y="122" fill="#c8d3e3" font-size="13.5">en=0 + 取消闹钟/Job + stopService</text>
+    <text x="1318" y="142" fill="#c8d3e3" font-size="13.5">forceRestore → 立刻还原原版，守卫退出</text>
+
+    <line x1="290" y1="109" x2="328" y2="109" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="600" y1="109" x2="638" y2="109" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="930" y1="109" x2="968" y2="109" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="1260" y1="109" x2="1298" y2="109" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+
+    <text x="40" y="236" fill="#e6e9ef" font-size="21" font-weight="600">B. 游戏启动（LSPosed 通道，游戏进程内）</text>
+    <rect x="40" y="256" width="280" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="58" y="288" fill="#e6e9ef" font-size="16" font-weight="600">① XposedEntry 被加载</text>
+    <text x="58" y="312" fill="#c8d3e3" font-size="13.5">挂 Application.onCreate after</text>
+    <text x="58" y="332" fill="#c8d3e3" font-size="13.5">拿到 Context 后 run()</text>
+
+    <rect x="360" y="256" width="290" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="378" y="288" fill="#e6e9ef" font-size="16" font-weight="600">② 子线程查开关（≤700ms）</text>
+    <text x="378" y="312" fill="#c8d3e3" font-size="13.5">socket 127.0.0.1:47321 → e=1/0</text>
+    <text x="378" y="332" fill="#c8d3e3" font-size="13.5">失败沿用 90s 内上次值，否则 -1</text>
+
+    <rect x="690" y="256" width="310" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="708" y="288" fill="#e6e9ef" font-size="16" font-weight="600">③ 分支</text>
+    <text x="708" y="312" fill="#c8d3e3" font-size="13.5">1 → dry 看 changed → 真打 → 起 20s 守卫</text>
+    <text x="708" y="332" fill="#c8d3e3" font-size="13.5">0 → 若补丁版则 unpatch；-1 → 什么都不动</text>
+
+    <rect x="1040" y="256" width="310" height="86" rx="12" fill="#16202b" stroke="#3f6b55"/>
+    <text x="1058" y="288" fill="#5fd39a" font-size="16" font-weight="600">④ 守卫 20s 一轮</text>
+    <text x="1058" y="312" fill="#c8d3e3" font-size="13.5">每轮查开关；en=0 退出</text>
+    <text x="1058" y="332" fill="#c8d3e3" font-size="13.5">戳变等 1.2s 稳定后重打；4 点全丢停手</text>
+
+    <rect x="1390" y="256" width="330" height="86" rx="12" fill="#1b2433" stroke="#3b4c66"/>
+    <text x="1408" y="288" fill="#e6e9ef" font-size="16" font-weight="600">更新中（读 log.txt）</text>
+    <text x="1408" y="312" fill="#c8d3e3" font-size="13.5">先 unpatch 还原，等更新结束 +5s</text>
+    <text x="1408" y="332" fill="#c8d3e3" font-size="13.5">再 apply（仅 en=1 时）</text>
+
+    <line x1="320" y1="299" x2="358" y2="299" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="650" y1="299" x2="688" y2="299" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="1000" y1="299" x2="1038" y2="299" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+    <line x1="1350" y1="299" x2="1388" y2="299" stroke="#8fb3ff" stroke-width="1.8" marker-end="url(#b)"/>
+
+    <text x="40" y="420" fill="#e6e9ef" font-size="21" font-weight="600">C. 补丁 / 还原（字节可逆，两通道同一套 NpkPatcher）</text>
+    <rect x="40" y="440" width="1680" height="170" rx="14" fill="#121722" stroke="#2b3444" stroke-width="1.5"/>
+    <text x="66" y="476" fill="#c8d3e3" font-size="15.5">原版 → 补丁版：① RenderManager.__init__  self._high_fps_120 = False → True</text>
+    <text x="66" y="506" fill="#c8d3e3" font-size="15.5">② RenderManager 类属性  ALLOW_120_NON_PC = False → True</text>
+    <text x="66" y="536" fill="#c8d3e3" font-size="15.5">③ RenderManager._refresh_fps_set  两处 return None 早退（8e 00 00）→ 不早退（a1 00 00）</text>
+    <text x="66" y="566" fill="#c8d3e3" font-size="15.5">④ GameSettingHelper 模块顶层 FPS_MODE 选项表  (2,120)(0,节能) → 插入 (1,高)，BUILD_TUPLE 2 → 3</text>
+    <text x="66" y="594" fill="#9aa6b8" font-size="14">还原：Locker 备份优先；无备份用 unpatchFile 反向还原。原版 sha1 832e5f35… ↔ 补丁版 sha1 cc69300e…</text>
+  </svg>
+
+  <!-- ============ 技术细节 ============ -->
+  <h2>三、技术细节</h2>
   <table>
-    <tr><th style="width:170px">项</th><th>说明</th></tr>
+    <tr><th style="width:190px">项</th><th>说明</th></tr>
     <tr><td>模块身份</td><td>APK 只带经典 legacy 身份：manifest 的 <code>xposedmodule</code>/<code>xposedminversion</code> + <code>assets/xposed_init</code>；不写 <code>META-INF/xposed/*</code>（否则 LSPosed 2.x 按 modern libxposed 102 加载入口，静默不加载）。模块 id = App 随机包名。</td></tr>
     <tr><td>LSPosed 入口</td><td><code>XposedEntry.handleLoadPackage</code> → <code>xp.LsposedHook.onLoad</code> → 只挂 <code>android.app.Application.onCreate</code> 的 after 钩子；<code>findAndHookMethod</code> stub 返回类型必须是 <code>XC_MethodHook.Unhook</code>（否则运行期 NoSuchMethodError 被吞）。</td></tr>
-    <tr><td>开关查询（LSPosed→App）</td><td>主路：回环 socket <code>127.0.0.1:47321</code>（App 侧 <code>LoopServer</code>，子线程查，主线程 join≤700ms）；备路：<code>EggProvider</code>（<code>content://&lt;pkg&gt;.s</code> 只读 call("q")，游戏进程被包可见性拦成 Unknown authority）。三态 1/0/-1，-1 不动文件；成功值 90 秒粘性。</td></tr>
-    <tr><td>状态文件</td><td><code>filesDir/.s</code>（Kv）：<code>en</code>、<code>ls</code>、<code>p0..p4</code>、<code>q0/q3/q4</code>。本机 SharedPreferences 不落盘，所以全部直写文件；EggProvider 不再自己写 .s（统一走 <code>CoreBridge.setSeenAt</code> → Kv 单写入口）。</td></tr>
-    <tr><td>补丁引擎</td><td><code>NpkPatcher</code>（module/src 与 xp 包共用一份源码）：4 个补丁点（<code>_high_fps_120</code>、<code>ALLOW_120_NON_PC</code>、<code>_refresh_fps_set</code> 两处早退、<code>FPS_MODE</code> 选项表插「高」）；<code>looksPatched</code>/<code>unpatchFile</code> 可逆还原。</td></tr>
-    <tr><td>备份 / 还原</td><td>App 通道：Locker 5 随机文件 + AES-256-GCM（shareA⊕shareB 重组主密钥）；LSPosed 通道无痕：不落 <code>.eggy120_*</code>，还原用 <code>unpatchFile</code> 反向还原；无备份时也能还原。</td></tr>
+    <tr><td>开关查询（LSPosed→App）</td><td>只走回环 socket <code>127.0.0.1:47321</code>（App 侧 <code>LoopServer</code>，子线程查，主线程 join≤700ms）；原 <code>EggProvider</code> 已删（被包可见性拦，纯暴露面）。三态 1/0/-1，-1 不动文件；成功值 90 秒粘性。</td></tr>
+    <tr><td>状态文件</td><td><code>filesDir/.s</code>（Kv 单写入口）：<code>en</code>、<code>ls</code>、<code>p0..p4</code>、<code>q0/q3/q4</code>。本机 SharedPreferences 不落盘，所以全部直写文件；<code>LoopServer</code> 只读 .s，写 ls 走 <code>CoreBridge.setSeenAt</code> → Kv。</td></tr>
+    <tr><td>补丁引擎</td><td><code>NpkPatcher</code>（module/src 与 xp 包共用一份源码）：4 个补丁点；<code>looksPatched</code>/<code>unpatchFile</code> 可逆还原。</td></tr>
+    <tr><td>备份 / 还原</td><td>App 通道：Locker 5 随机文件 + AES-256-GCM（shareA⊕shareB 重组主密钥）；LSPosed 通道无痕：不落 <code>.eggy120_*</code>，还原用 <code>unpatchFile</code>；无备份也能还原。</td></tr>
     <tr><td>保活</td><td>前台服务 + START_STICKY + stopWithTask=false + onTaskRemoved + AlarmManager 60s + JobScheduler 15min + 无障碍 + 开机广播；全部只拉服务/线程/回环端口，不启动 Activity。后端 b.jar 无 watchdog。</td></tr>
-    <tr><td>签名 / 私钥</td><td>keystore <code>module/eggy120.jks</code> 被 <code>.gitignore</code> 的 <code>*.jks</code> 排除（<code>git ls-files</code> 无），APK 里只有 <code>META-INF/EGGY120.RSA</code>（公钥证书+签名块）与 <code>.SF/MANIFEST.MF</code> 摘要；<code>build.sh</code> 里默认密码 <code>eggy120</code> 只是本地构建便利（没有 jks 文件本身签不了）。</td></tr>
+    <tr><td>加壳（内存）</td><td><code>assets/d.dat</code> = AES-128-GCM(core.dex)；密钥 = <code>K1^K2^K3^签名证书SHA-256前16字节</code>，K1/K2/K3 每次构建随机注入。解密后 <code>InMemoryDexClassLoader</code> 内存加载（<code>code_cache</code> 不落 dex），失败才回退临时文件 DexClassLoader。</td></tr>
+    <tr><td>防重打包</td><td>运行时取自身签名证书 SHA-256 与构建期注入的期望值比对，不一致不加载 core（功能静默失效）。</td></tr>
+    <tr><td>反调试 / 反注入</td><td><code>/proc/self/status</code> 的 TracerPid 非 0，或 <code>/proc/self/maps</code> 出现 frida / gadget / linjector / substrate / xposedbridge → 不加载 core。</td></tr>
+    <tr><td>混淆 / 特征</td><td>R8 全量混淆 + repackage（core 在 <code>q.*</code>）；源文件名抹成 <code>SourceFile</code>；资源短名 <code>d.dat</code>/<code>b.jar</code>；随机包名 + 随机 Java 命名空间；行号保留（R8 默认，用于栈回溯）。</td></tr>
+    <tr><td>签名 / 私钥</td><td>keystore <code>module/eggy120.jks</code> 被 <code>.gitignore</code> 的 <code>*.jks</code> 排除（<code>git ls-files</code> 无），APK 里只有公钥证书 + 签名块；<code>build.sh</code> 默认密码仅本地构建便利（没有 jks 文件签不了）。</td></tr>
   </table>
 </div>
 </body>
