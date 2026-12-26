@@ -10,6 +10,19 @@
 >
 > 本项目**不记录、不上传任何数据**；脚本补丁只读写游戏自身外置目录下的 `script.npk`。
 
+## 下载
+
+只在本仓库的 [GitHub Releases](https://github.com/FIyingcar/eggy120/releases) 分发 APK，不走网盘、群文件等任何第三方渠道：
+
+| Release | 文件 | 说明 |
+|---|---|---|
+| [`app-v1.2`](https://github.com/FIyingcar/eggy120/releases/tag/app-v1.2)（最新） | `egg120-1.2-<随机包名>.apk` | **随机包名正式版**，推荐直接用这个 |
+| 同上 | `egg120-1.2-default.apk` | **默认包名引导版**：包内已带随机版 APK 与签名私钥，安装打开后弹窗一键装随机版（适合不想自己找文件的人；能直接下随机版就不必用它） |
+
+每个 Release 都附文件 SHA-256。仓库 `main` 只放源码，`dist/` 是本地构建目录、不入库。
+
+## 形态
+
 本项目做两件事，核心是同一套纯 Java 补丁引擎：
 
 | 形态 | 适合谁 | 说明 |
@@ -18,7 +31,7 @@
 | `app/` **免 root 伴侣 App**（同时是 LSPosed 模块） | 不 root / 已 root 都能用 | 通过外部 **Shizuku 授权**（shell/root）→ 拉起常驻后端 → 改脚本；同一个 APK 也可作为 **LSPosed 模块** 在游戏进程内直接打补丁（双通道并存，幂等） |
 
 > 两种形态共用 `module/src/com/whale/eggy120/` 的补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`），
-> 同时启用也安全（幂等）。**不写更新日志 / 变更记录**，以仓库源码为准。
+> 同时启用也安全（幂等）。更新日志见 [Releases](https://github.com/FIyingcar/eggy120/releases)，源码以 `main` 为准。
 
 ## 补丁内容
 
@@ -42,11 +55,12 @@
 > **不要再写 `META-INF/xposed/*`**（`java_init.list` / `scope.list` / `module.prop`）：LSPosed 2.x 见到它会把模块当
 > modern libxposed API 102 模块去加载入口，而本模块入口是经典 `IXposedHookLoadPackage`，结果是静默不加载、日志一行都没有。
 > 模块 id 就是 App 的随机包名；在 LSPosed 管理器里启用「egg120」并把作用域勾上「蛋仔派对」即可。
-> `module/` 保留作旧独立模块与补丁引擎源。
+> `module/` 保留作共享补丁引擎源与旧独立模块（legacy，不再随 App 升级；新用户不用管它）。
 
-### 旧独立模块（module/）
+### 旧独立模块（module/，legacy）
 
-- 位置：`module/`，产物 `dist/eggy120.apk`（模块 id `com.whale.eggy120`，不随 App 随机包名）。
+- 位置：`module/`，产物 `module/build/eggy120.apk`（模块 id `com.whale.eggy120`，不随 App 随机包名）。
+- 新功能只在伴侣 App（`app/`）里迭代；`module/` 仅供已装旧模块的人与作为共享补丁引擎源码。
 - 启动早期（`handleLoadPackage`）同步打补丁并缓存 `.eggy120_cache`，备份被改条目原始字节到 `.eggy120_orig`。
 - 守卫：**任何操作前先读 `NeoX/log.txt`**；检测到资源更新阶段（`*Stage - INFO - enter/jump_next/goto_stage`）→
   先把补丁版还原成原版，等更新结束后**再宽限 5 秒**才注入；热更换包 20 秒轮询发现后自动重打；
@@ -62,7 +76,7 @@
    不内置 ADB、不做无线调试配对、不需要电脑。
 2. **shell 后端**：授权后把 `assets/b.jar` 里的后端用 `app_process` 拉起（uid 随 Shizuku 服务），
    监听 `127.0.0.1` 随机端口，256-bit 随机 token，只提供白名单文件操作（`STAT/TAIL/COPY/RM`，路径限定在游戏目录与本 App 外部 files 目录），
-   不开放通用 shell；后端带看门狗（每 45 秒看 App 进程在不在，不在就拉起）。
+   不开放通用 shell；后端只做文件操作服务，不常驻看门狗、不拉起界面。
 3. **保活**：授权后经 Shizuku shell 执行 `dumpsys deviceidle whitelist`、`cmd appops set ... RUN_ANY_IN_BACKGROUND allow`、
    `am set-standby-bucket active`、`pm grant WRITE_SECURE_SETTINGS` 等。
 4. **开机自启 / 保活**：无障碍服务为主（开机自动绑定 + 进入游戏时触发检查），`BOOT_COMPLETED` + 前台服务为辅；
@@ -145,7 +159,7 @@
 依赖：JDK 21、Android build-tools（aapt2/zipalign/apksigner）、Android SDK `android.jar`（API 35 实测）、
 R8 9.x（`R8_JAR`，本机放 `D:/工作区/.build-tools/r8-9.6.3.jar`）、
 Shizuku API jar（`SHIZUKU_JAR`，本机 `D:/工作区/.build-tools/shizuku-13.1.5.jar`：由 `dev.rikka.shizuku:api/provider/aidl/shared` 13.1.5 四个 aar 的 `classes.jar` 合并而成）、
-签名 keystore（默认 `module/eggy120.jks`，不入库）。
+签名 keystore（默认 `module/eggy120.jks`，仓库不入库；仅默认包引导版按设计把 `k.jks` 打进其 `assets/`，供安装后转出随机版）。
 可选私有词表 `tools/.words.local`（不入库；换机后需重建，不建则用内置通用词）。
 
 ```bash
@@ -196,7 +210,8 @@ ANDROID_JAR=/path/to/android-35/android.jar bash tools/build_bundle.sh
 ## 目录
 
 ```
-module/                     LSPosed 模块（Xposed 入口 + 共享补丁引擎 + 守卫）
+module/                     （legacy）旧 LSPosed 独立模块 + 共享补丁引擎源码（Tables/Rotor/Mode3/Marshal/NpkPatcher）
+  stubs/                    Xposed 编译期 stub（不打包；签名须与 LSPosed 运行时一致）
 app/                        免 root 伴侣 App（同时是 LSPosed 模块）
   src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)/XposedEntry(LSPosed 入口)
                             LoopServer(回环开关与最近触发，127.0.0.1:47321)
@@ -205,10 +220,12 @@ app/                        免 root 伴侣 App（同时是 LSPosed 模块）
   backend/                  app_process 常驻后端（b.jar）
   core.pro / primary.pro    R8 规则（构建期替换包名）
   AndroidManifest.xml       package 占位 __PACKAGE__，构建期替换
-  build.sh                  构建脚本（见上）
-module/stubs/               Xposed 编译期 stub（不打包；签名须与 LSPosed 运行时一致）
+  build.sh                  构建脚本（见上；默认 = 默认包名引导版，--random = 随机包名正式版）
+docs/framework.html         当前框架图（组件总览 / 时序 / 技术细节表，双击即可打开）
 tools/CryptTool.java        core.dex 加解密工具（构建期）
+tools/build_bundle.sh       一次构建两个 APK 到 dist/（随机版 + 内嵌随机版/私钥的默认引导版）
 tools/.words.local          私有词表（gitignore）
+dist/                       本地构建产物（gitignore，不入库；发布走 GitHub Releases）
 DISCLAIMER.md / LICENSE / THIRD_PARTY_NOTICES.md
 ```
 

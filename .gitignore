@@ -1,8 +1,13 @@
+# 构建产物 / 临时目录（APK 不入库，发布统一走 GitHub Releases）
+dist/
 module/build/
 module/out/
-*.jks
-
-# private wordlists / build secrets
-tools/.words.local
 app/build/
 app/assets/
+*.apk
+
+# 本机签名 / 构建秘密（默认引导版内嵌的 k.jks 属有意为之，仅存于发布 APK）
+*.jks
+*.keystore
+tools/.words.local
+app/core.key

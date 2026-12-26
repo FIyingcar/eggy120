@@ -262,9 +262,9 @@
     <tr><td>保活</td><td>前台服务 + START_STICKY + stopWithTask=false + onTaskRemoved + AlarmManager 60s + JobScheduler 15min + 无障碍 + 开机广播；全部只拉服务/线程/回环端口，不启动 Activity。后端 b.jar 无 watchdog。</td></tr>
     <tr><td>加壳（内存）</td><td><code>assets/d.dat</code> = AES-128-GCM(core.dex)；密钥 = <code>K1^K2^K3^签名证书SHA-256前16字节</code>，K1/K2/K3 每次构建随机注入。解密后 <code>InMemoryDexClassLoader</code> 内存加载（<code>code_cache</code> 不落 dex），失败才回退临时文件 DexClassLoader。</td></tr>
     <tr><td>防重打包</td><td>运行时取自身签名证书 SHA-256 与构建期注入的期望值比对，不一致不加载 core（功能静默失效）。</td></tr>
-    <tr><td>反调试 / 反注入</td><td><code>/proc/self/status</code> 的 TracerPid 非 0，或 <code>/proc/self/maps</code> 出现 frida / gadget / linjector / substrate / xposedbridge → 不加载 core。</td></tr>
+    <tr><td>反调试 / 反注入</td><td>JDWP（<code>isDebuggerConnected</code>/<code>waitingForDebugger</code>）、<code>/proc/self/status</code> 的 TracerPid 非 0、<code>/proc/self/maps</code> 出现 frida/gadget/linjector/substrate/xposedbridge/gum-js/dobby/libedxp/sandhook/epic.hook 等、<code>/proc/self/task/*/comm</code> 出现 gum-js-loop/pool-frida/gmain、<code>127.0.0.1:27042/27043</code> 探测 → 不加载 core；加载后每次调用复核 JDWP + TracerPid + 签名。</td></tr>
     <tr><td>混淆 / 特征</td><td>R8 全量混淆 + repackage（core 在 <code>q.*</code>）；源文件名抹成 <code>SourceFile</code>；资源短名 <code>d.dat</code>/<code>b.jar</code>；随机包名 + 随机 Java 命名空间；行号保留（R8 默认，用于栈回溯）。</td></tr>
-    <tr><td>签名 / 私钥</td><td>keystore <code>module/eggy120.jks</code> 被 <code>.gitignore</code> 的 <code>*.jks</code> 排除（<code>git ls-files</code> 无），APK 里只有公钥证书 + 签名块；<code>build.sh</code> 默认密码仅本地构建便利（没有 jks 文件签不了）。</td></tr>
+    <tr><td>签名 / 私钥</td><td>keystore <code>module/eggy120.jks</code> 仓库不入库；仅 <b>默认包名引导版</b> 按设计内嵌 <code>assets/k.jks</code> + <code>assets/r.apk</code>（随机版），打开弹窗引导装随机版；随机版 APK 不含私钥。默认版启动检测默认包名 → 弹窗；缺「未知来源安装」权限先跳授权页，返回后 PackageInstaller 安装内嵌随机版。</td></tr>
   </table>
 </div>
 </body>

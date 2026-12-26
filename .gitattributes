@@ -1,0 +1,13 @@
+# 脚本必须 LF（Windows 下编辑器别转 CRLF）
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件不做换行/合并/文本 diff
+*.apk binary
+*.jar binary
+*.jks binary
+*.keystore binary
+*.png binary
+*.jpg binary
+*.dex binary
