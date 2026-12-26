@@ -14,12 +14,14 @@ KSPASS="${KEYSTORE_PASS:-eggy120}"
 DEV_PKG="com.whale.eggy120.helper"
 PKG=""
 JPKG=""
+RANDOM_PKG=0
 VER_NAME="1.2"
 VER_CODE="3"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dev) PKG="$DEV_PKG"; shift ;;
+    --dev) PKG="$DEV_PKG"; JPKG="com.whale.eggy120"; shift ;;
+    --random) RANDOM_PKG=1; shift ;;
     --pkg) PKG="$2"; shift 2 ;;
     --jpkg) JPKG="$2"; shift 2 ;;
     --version-name) VER_NAME="$2"; shift 2 ;;
@@ -50,8 +52,13 @@ print("com.%s.%s" % (r.choice(words) + r.choice(words), r.choice(words)))
 PY
 }
 
-if [ -z "$PKG" ]; then PKG=$(gen_pkg); fi
-if [ -z "$JPKG" ]; then JPKG=$(gen_pkg); fi
+# 默认（不带 --random/--pkg）构建 = 默认包名版本：包名 com.whale.eggy120.helper，Java 命名空间 com.whale.eggy120
+if [ -z "$PKG" ]; then
+  if [ "$RANDOM_PKG" = "1" ]; then PKG=$(gen_pkg); else PKG="$DEV_PKG"; fi
+fi
+if [ -z "$JPKG" ]; then
+  if [ "$RANDOM_PKG" = "1" ]; then JPKG=$(gen_pkg); else JPKG="com.whale.eggy120"; fi
+fi
 
 echo "package=$PKG jpkg=$JPKG"
 rm -rf build
@@ -192,6 +199,9 @@ s = open("AndroidManifest.xml", encoding="utf-8").read()
 s = s.replace("__PACKAGE__", "$PKG").replace("com.whale.eggy120", "$JPKG")
 open("build/AndroidManifest.xml", "w", encoding="utf-8").write(s)
 PY
+# 默认包名引导版内嵌：随机包名版本 APK（r.apk）与签名 keystore（k.jks，私钥留在包里）
+if [ -n "$EMBED_RANDOM" ] && [ -f "$EMBED_RANDOM" ]; then cp "$EMBED_RANDOM" build/assets/r.apk; fi
+if [ "$EMBED_KEY" = "1" ]; then cp "$KS" build/assets/k.jks; fi
 "$BT/aapt2.exe" compile --dir res -o build/res.zip
 "$BT/aapt2.exe" link -o build/base.apk --manifest build/AndroidManifest.xml -I "$AJ" \
   --min-sdk-version 30 --target-sdk-version 34 --version-code "$VER_CODE" --version-name "$VER_NAME" \
@@ -220,7 +230,7 @@ PY
 
 # 9) 对齐 + 签名
 "$BT/zipalign.exe" -f -p 4 build/unsigned.apk build/aligned.apk
-OUT="build/egg120-${VER_NAME}-${PKG}.apk"
+if [ "$PKG" = "$DEV_PKG" ]; then OUT="build/egg120-${VER_NAME}-default.apk"; else OUT="build/egg120-${VER_NAME}-${PKG}.apk"; fi
 "$JDK/java" -jar "$BT/lib/apksigner.jar" sign --ks "$KS" --ks-key-alias eggy120 \
   --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" --out "$OUT" build/aligned.apk
 "$JDK/java" -jar "$BT/lib/apksigner.jar" verify --print-certs "$OUT" | head -3

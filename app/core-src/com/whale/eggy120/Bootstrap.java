@@ -47,6 +47,10 @@ public final class Bootstrap {
         return Activation.deploy(c);
     }
 
+    public static void stopBackend(Context c) {
+        Activation.stopBackend(c);
+    }
+
     public static void setEnabled(Context c, boolean en) {
         GuardEngine.setEnabled(c, en);
     }

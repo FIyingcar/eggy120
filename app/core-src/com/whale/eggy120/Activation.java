@@ -114,18 +114,31 @@ final class Activation {
         sh(sb.toString() + " >/dev/null 2>&1");
     }
 
+    /**
+     * 杀掉自家 Shizuku 后端进程的命令：后端用 --nice-name 启动了，命令行只剩随机名，pkill -f 类名匹配不到；
+     * 这里按 /proc/&lt;pid&gt;/maps 里有没有 /data/local/tmp 的 jar 来认自家后端（命令行是单个无空格 token）。
+     */
+    private static final String KILL_BACKENDS =
+            "for p in /proc/[0-9]*; do grep -qa '/data/local/tmp/' $p/maps 2>/dev/null || continue; "
+                    + "c=$(tr -d '\\000' < $p/cmdline 2>/dev/null); "
+                    + "case \"$c\" in */*|*' '*) continue;; esac; "
+                    + "kill -9 ${p#/proc/} 2>/dev/null; done";
+
+    /** 停掉 Shizuku 后端（停止补丁时调用；下次 deploy / 开始补丁会自动重新拉起） */
+    static void stopBackend(Context ctx) {
+        try {
+            sh(KILL_BACKENDS);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 经 Shizuku 部署 + 拉起后端 + 保活授权；返回 "OK" 或错误码；需在后台线程调用 */
     static String deploy(Context ctx) {
         try {
             ctx = ctx.getApplicationContext();
             if (!authorized()) return "NO_AUTH";
             // 总是重启后端，保证用上最新 b.jar（应用更新后旧进程可能还带着老逻辑）
-            // 注意：后端用 --nice-name 启动了，命令行只剩随机名，pkill -f 类名匹配不到；
-            // 这里按 /proc/<pid>/maps 里有没有 /data/local/tmp 的 jar 来认自家后端（命令行是单个无空格 token）。
-            sh("for p in /proc/[0-9]*; do grep -qa '/data/local/tmp/' $p/maps 2>/dev/null || continue; "
-                    + "c=$(tr -d '\\000' < $p/cmdline 2>/dev/null); "
-                    + "case \"$c\" in */*|*' '*) continue;; esac; "
-                    + "kill -9 ${p#/proc/} 2>/dev/null; done");
+            sh(KILL_BACKENDS);
             try {
                 Thread.sleep(300);
             } catch (InterruptedException ignored) {

@@ -72,8 +72,9 @@
 
 ### 启动链路（与 LSPosed 版相同的守卫）
 
-- 界面按钮：「开始补丁」= 打开补丁开关 + 起前台服务与守卫线程 + 立刻打一次补丁；
-  「停止补丁」= 关开关 + 守卫退出 + 立刻用备份/反向还原改回原版；开补丁后一直守着，直到用户点停止。
+- 界面按钮：「开始补丁」= 打开补丁开关 + 起前台服务与守卫线程 + 立刻打一次补丁（后端被停过会先自动重新部署）；
+  「停止补丁」= 关开关 + 守卫退出 + 立刻还原原版 + 停掉 Shizuku 后端进程 + 停前台服务（通知一并消失）；开补丁后一直守着，直到用户点停止。
+- 状态卡每 1.5 秒自动刷新（页面可见时），「LSPosed 最近触发」按时间实时更新；状态卡下方有说明：Shizuku 或 LSPosed 任一授权成功即可用，Shizuku 需额外权限（详见「权限与保活(lsposed用户不必要授权)」）。
 - 守卫线程 20 秒一轮；游戏窗口出现（无障碍事件）立刻唤醒；读游戏 `log.txt` 判断更新中；
   更新中且当前文件是我们的补丁版 → 用备份还原原版；更新结束 +5 秒宽限再注入。
 - 打补丁流程：`COPY` 脚本到 App 外部工作副本 → `NpkPatcher.patchFileSafe` → 把被改条目的原始字节
@@ -97,9 +98,10 @@
 
 ### 数据与隐蔽
 
-- **每次构建随机包名**（`com.<词><词>.<词>`），每次构建随机 Java 命名空间（manifest 组件类名随之随机）；
-  仅图标/应用名固定（「egg120」）。
-- 默认包名 `com.whale.eggy120.helper` 的 dev 构建（`--dev`）启动自检命中后**拒绝提供功能**，引导安装随机版。
+- **每次构建随机包名**（`com.<词><词>.<词>`，`--random`），每次构建随机 Java 命名空间（manifest 组件类名随之随机）；
+  仅图标/应用名固定（「egg120」）。默认（不带参数）构建是**默认包名引导版**（`com.whale.eggy120.helper` + 命名空间 `com.whale.eggy120`），
+  内嵌随机包名版本 APK（`assets/r.apk`）与签名 keystore（`assets/k.jks`）；启动检测到自己是默认包名时弹窗提示安装
+  「本机构建随机包名版本」以增强防特征：没有「安装未知来源应用」权限就先跳系统授权页，返回后自动用 PackageInstaller 安装内嵌随机版。
 - **状态文件** `filesDir/.s`（每行 `k=v`，自研 `Kv`）：补丁开关 `en`、LSPosed 最近触发 `ls`、私有仓 5 文件路径、盐等。
   原因：本机 App 的 `SharedPreferences` 只进内存不落盘（进程一死就回滚），所以全部状态直接读写文件。
 - **私有目录加密仓**（`Locker`，`/data/user/0/<pkg>/files/<随机目录>/`）：
@@ -120,7 +122,10 @@
    （K1/K2/K3 每次构建随机生成、构建脚本注入；签名指纹也参与派生）。主 dex 的 `CoreBridge` 启动时校验签名 + 反调试，
    通过后解密并在 **`InMemoryDexClassLoader` 内存里加载**（不写 `code_cache`，无磁盘明文），失败才回退旧的临时文件 `DexClassLoader`。
 5. **防二次打包**：运行时取自身签名证书 SHA-256 与构建期注入的期望值比对，不一致就不加载 core（功能静默失效）。
-6. **轻量反调试/反注入**：读 `/proc/self/status` 的 `TracerPid`，扫 `/proc/self/maps` 里的 `frida`/`gadget`/`linjector`/`substrate`/`xposedbridge`，命中就不加载 core。
+6. **重度反调试/反注入**：JDWP（`Debug.isDebuggerConnected`/`waitingForDebugger`）、`TracerPid`、`/proc/self/maps` 扫
+   `frida`/`gadget`/`linjector`/`substrate`/`xposedbridge`/`gum-js`/`re.frida`/`dobby`/`libedxp`/`edxposed`/`yahfa`/`sandhook`/`epic.hook`、
+   `/proc/self/task/*/comm` 扫 `gum-js-loop`/`pool-frida`/`gmain`/`frida`、`127.0.0.1:27042/27043`（frida 默认端口）探测；
+   命中就不加载 core。加载后**每次调用**还会复核 JDWP + TracerPid + 签名，中途被附加调试器/重签也会立刻停摆。
 7. R8 会保留行号（用于栈回溯），但源文件名已隐藏；异常统一吞掉不落敏感日志（`CoreBridge` 已去掉调试 tag 日志）。
 8. 资源/资产名短化（`d.dat`、`b.jar`）——不保留语义文件名；导出组件只留 Launcher Activity 与系统绑定的无障碍服务（原 `EggProvider` 已删）。
 9. 数据层：私有目录随机 5 文件 + AES-256-GCM + 分片密钥（见上）；通信：后端 `127.0.0.1` 随机端口、256-bit token 常数时间比较、白名单命令与路径前缀。
@@ -145,13 +150,16 @@ Shizuku API jar（`SHIZUKU_JAR`，本机 `D:/工作区/.build-tools/shizuku-13.1
 
 ```bash
 ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU_JAR=/path/to/shizuku-13.1.5.jar bash app/build.sh
-# 每次执行自动随机 应用包名 + Java 命名空间；产物 app/build/egg120-<ver>-<pkg>.apk
-# 仅开发/测试拦截路径：bash app/build.sh --dev
+# 默认（不带参数）= 默认包名引导版：com.whale.eggy120.helper + 命名空间 com.whale.eggy120 → app/build/egg120-<ver>-default.apk
+# 随机包名正式版：bash app/build.sh --random → app/build/egg120-<ver>-<随机包名>.apk
+# 一次构建两个包（随机版 + 内嵌随机版与私钥的默认引导版）→ dist/：
+ANDROID_JAR=/path/to/android-35/android.jar bash tools/build_bundle.sh
 ```
 
-`app/build.sh` 步骤：生成随机命名空间副本 → javac（classpath 含 Shizuku jar）→ 拆 `core.jar`/`primary.jar` → 分别 R8（主 dex 把 Shizuku 类一起打包并 keep）→
-`core.dex` 加密成 `assets/d.dat` → 后端 R8 成 `assets/b.jar` → aapt2 打包+资源 →
+`app/build.sh` 步骤：生成命名空间副本 → javac（classpath 含 Shizuku jar）→ 拆 `core.jar`/`primary.jar` → 分别 R8（主 dex 把 Shizuku 类一起打包并 keep）→
+`core.dex` 加密成 `assets/d.dat`（密钥每次构建随机 + 绑定签名指纹）→ 后端 R8 成 `assets/b.jar` → aapt2 打包+资源（引导版额外放入 `assets/r.apk`、`assets/k.jks`）→
 合入主 dex 与 `b.jar`/`d.dat` → zipalign → apksigner（同 `module/eggy120.jks` 证书）。
+权限补充：`REQUEST_INSTALL_PACKAGES`（默认包引导版安装内嵌随机版用）。
 
 ### LSPosed 通道（与 Shizuku 通道并存）
 

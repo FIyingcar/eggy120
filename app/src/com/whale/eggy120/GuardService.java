@@ -37,6 +37,10 @@ public final class GuardService extends Service {
         // 开关在 .s（Kv）里：本机 SharedPreferences 不落盘，不能拿来判断
         if (!CoreBridge.isEnabled(this)) {
             KeepAlive.stop(this);
+            try {
+                stopForeground(true);
+            } catch (Throwable ignored) {
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -68,6 +72,10 @@ public final class GuardService extends Service {
     public void onDestroy() {
         try {
             if (CoreBridge.isEnabled(this)) KeepAlive.arm(this, 1000L);
+        } catch (Throwable ignored) {
+        }
+        try {
+            stopForeground(true);
         } catch (Throwable ignored) {
         }
         super.onDestroy();

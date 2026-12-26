@@ -24,6 +24,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,11 +50,19 @@ public final class MainActivity extends Activity {
     private TextView btnPrimary;
     private boolean busy = false;
     private boolean autoRequested = false;
+    private boolean pendingInstall = false;
     private long lspSeen = 0;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private Shizuku.OnRequestPermissionResultListener permListener;
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            if (tvShizuku == null) return;
+            refresh();
+            main.postDelayed(this, 1500L);
+        }
+    };
 
     private int dp(float v) {
         return (int) (getResources().getDisplayMetrics().density * v + 0.5f);
@@ -58,10 +71,6 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (DEV_PKG.equals(getPackageName())) {
-            buildBlocked();
-            return;
-        }
         try {
             LoopServer.start(this);
         } catch (Throwable ignored) {
@@ -80,6 +89,11 @@ public final class MainActivity extends Activity {
         }
 
         setContentView(buildUi());
+        if (isDefaultPkg()) {
+            main.postDelayed(new Runnable() {
+                @Override public void run() { showDefaultPkgPrompt(); }
+            }, 500);
+        }
 
         try {
             permListener = new PermListener(this);
@@ -129,6 +143,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         try {
+            main.removeCallbacks(ticker);
+        } catch (Throwable ignored) {
+        }
+        try {
             if (permListener != null) Shizuku.removeRequestPermissionResultListener(permListener);
         } catch (Throwable ignored) {
         }
@@ -140,6 +158,24 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (tvShizuku != null) refresh();
+        try {
+            main.removeCallbacks(ticker);
+            main.postDelayed(ticker, 1500L);
+        } catch (Throwable ignored) {
+        }
+        if (pendingInstall) {
+            pendingInstall = false;
+            if (canInstall()) doInstallRandom();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        try {
+            main.removeCallbacks(ticker);
+        } catch (Throwable ignored) {
+        }
+        super.onPause();
     }
 
     // ---------------------------------------------------------------- 配色 / 基础组件
@@ -255,6 +291,13 @@ public final class MainActivity extends Activity {
         // 运行状态
         LinearLayout st = card();
         st.addView(text("运行状态", 13, cSub, true));
+        TextView stDesc = text("shizuku或是lsposed其中一个授权成功即可使用,但shizuku为保证成功补丁需授予额外权限(详见权限与保活)", 12, cSub, false);
+        LinearLayout.LayoutParams sdlp = new LinearLayout.LayoutParams(-1, -2);
+        sdlp.topMargin = dp(4);
+        sdlp.bottomMargin = dp(8);
+        stDesc.setLayoutParams(sdlp);
+        stDesc.setLineSpacing(0, 1.25f);
+        st.addView(stDesc);
 
         tvShizuku = text("", 13, cSub, false);
         LinearLayout rShizuku = makeRow("Shizuku 授权", tvShizuku);
@@ -341,7 +384,7 @@ public final class MainActivity extends Activity {
 
         // 权限与保活
         LinearLayout perm = card();
-        perm.addView(text("权限与保活", 13, cSub, true));
+        perm.addView(text("权限与保活(lsposed用户不必要授权)", 13, cSub, true));
 
         tvNotify = text("", 13, cSub, false);
         LinearLayout rNotify = makeRow("通知权限", tvNotify);
@@ -380,31 +423,118 @@ public final class MainActivity extends Activity {
         return sv;
     }
 
-    private void buildBlocked() {
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF0C0E13);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(48), dp(24), dp(24));
-        box.addView(text("开发版不可用", 22, 0xFFFFFFFF, true));
-        TextView m = text("当前是默认包名的开发构建，按设定不启用功能。\n请安装随机包名发布版。", 14, 0xFFB9C3D0, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(14);
-        m.setLayoutParams(lp);
-        m.setLineSpacing(0, 1.3f);
-        box.addView(m);
-        TextView b = text("退出", 16, 0xFF0C0E13, true);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(round(0xFFFFFFFF, 16, 0));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(26);
-        b.setLayoutParams(blp);
-        b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { finishAffinity(); }
+    // ---------------------------------------------------------------- 默认包名引导（安装本机构建随机包名版本）
+
+    private boolean isDefaultPkg() {
+        return DEV_PKG.equals(getPackageName());
+    }
+
+    private boolean canInstall() {
+        try {
+            return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void showDefaultPkgPrompt() {
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("当前为默认包名版本")
+                    .setMessage("检测到当前安装的是默认包名版本，特征较明显。\n建议安装本机构建随机包名版本以增强防特征。")
+                    .setNegativeButton("稍后", null)
+                    .setPositiveButton("安装随机版", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { startInstallRandom(); }
+                    }).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startInstallRandom() {
+        if (!canInstall()) {
+            pendingInstall = true;
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                Toast.makeText(this, "请先允许本应用安装未知来源应用，返回后自动继续安装", Toast.LENGTH_LONG).show();
+            } catch (Throwable t) {
+                Toast.makeText(this, "请先到系统设置里允许本应用安装未知来源应用", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        doInstallRandom();
+    }
+
+    private void doInstallRandom() {
+        Toast.makeText(this, "正在安装随机包名版本…", Toast.LENGTH_SHORT).show();
+        exec.execute(new Runnable() {
+            @Override public void run() {
+                String err = null;
+                try {
+                    File apk = new File(getCacheDir(), "r.apk");
+                    InputStream in = getAssets().open("r.apk");
+                    FileOutputStream fo = new FileOutputStream(apk);
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+                        fo.getFD().sync();
+                    } finally {
+                        try { in.close(); } catch (Throwable ignored) {}
+                        try { fo.close(); } catch (Throwable ignored) {}
+                    }
+                    android.content.pm.PackageInstaller pi = null;
+                    try {
+                        pi = getPackageManager().getPackageInstaller();
+                    } catch (Throwable ignored) {
+                    }
+                    if (pi == null) {
+                        err = "系统不支持安装器";
+                    } else {
+                        android.content.pm.PackageInstaller.SessionParams sp = new android.content.pm.PackageInstaller.SessionParams(
+                                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                        int id = pi.createSession(sp);
+                        android.content.pm.PackageInstaller.Session s = pi.openSession(id);
+                        try {
+                            OutputStream o = s.openWrite("r.apk", 0L, 0L);
+                            try {
+                                FileInputStream fi = new FileInputStream(apk);
+                                try {
+                                    byte[] buf = new byte[65536];
+                                    int n;
+                                    while ((n = fi.read(buf)) > 0) o.write(buf, 0, n);
+                                    o.flush();
+                                    try { s.fsync(o); } catch (Throwable ignored) {}
+                                } finally {
+                                    try { fi.close(); } catch (Throwable ignored) {}
+                                }
+                            } finally {
+                                try { o.close(); } catch (Throwable ignored) {}
+                            }
+                            Intent res = new Intent(MainActivity.this, InstallResultReceiver.class)
+                                    .setAction(InstallResultReceiver.ACTION_INSTALL_RESULT);
+                            android.app.PendingIntent cb = android.app.PendingIntent.getBroadcast(MainActivity.this, 0x1a2, res,
+                                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
+                            s.commit(cb.getIntentSender());
+                        } finally {
+                            try { s.close(); } catch (Throwable ignored) {}
+                        }
+                    }
+                    apk.delete();
+                } catch (Throwable t) {
+                    err = t.getClass().getSimpleName();
+                }
+                final String fe = err;
+                if (fe != null) {
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, "安装失败：" + fe, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
         });
-        box.addView(b);
-        sv.addView(box);
-        setContentView(sv);
     }
 
     // ---------------------------------------------------------------- 状态刷新
@@ -701,6 +831,13 @@ public final class MainActivity extends Activity {
                     }
                     CoreBridge.startGuard(MainActivity.this);
                     CoreBridge.wake();
+                    // 后端被停掉过（停止补丁会停后端）就先重新部署
+                    try {
+                        if ("NO_BACKEND".equals(CoreBridge.status(MainActivity.this))) {
+                            CoreBridge.deploy(MainActivity.this);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                     r = CoreBridge.tick(MainActivity.this);
                 } catch (Throwable t) {
                     r = "ERR";
@@ -729,6 +866,11 @@ public final class MainActivity extends Activity {
                     KeepAlive.stop(MainActivity.this);
                     CoreBridge.wake();
                     r = CoreBridge.forceRestore(MainActivity.this);
+                    // 停止补丁：连 Shizuku 后端进程一起停掉（下次「开始补丁」会自动重新部署）
+                    try {
+                        CoreBridge.stopBackend(MainActivity.this);
+                    } catch (Throwable ignored) {
+                    }
                 } catch (Throwable t) {
                     r = "ERR";
                 }

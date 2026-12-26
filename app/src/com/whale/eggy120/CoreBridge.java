@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.SigningInfo;
+import android.os.Debug;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -12,6 +13,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 
@@ -81,16 +84,23 @@ final class CoreBridge {
         return h != null && CERT.equalsIgnoreCase(toHex(h));
     }
 
-    /** 轻量反调试/反注入：被 ptrace 跟踪，或内存映射里出现常见调试/注入框架就返回 true */
-    private static boolean debugged() {
+    /** 轻量反调试（每次调用都跑，开销极小）：JDWP 已连接 / 被 ptrace 跟踪 */
+    private static boolean quickTamper() {
+        try {
+            if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) return true;
+        } catch (Throwable ignored) {
+        }
+        return tracerPid();
+    }
+
+    private static boolean tracerPid() {
         BufferedReader r = null;
         try {
             r = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/self/status"), "UTF-8"), 256);
             String ln;
             while ((ln = r.readLine()) != null) {
                 if (ln.startsWith("TracerPid:")) {
-                    if (!"0".equals(ln.substring(10).trim())) return true;
-                    break;
+                    return !"0".equals(ln.substring(10).trim());
                 }
             }
         } catch (Throwable ignored) {
@@ -100,15 +110,29 @@ final class CoreBridge {
             } catch (Throwable ignored) {
             }
         }
+        return false;
+    }
+
+    private static final String[] BAD_MAPS = {"frida", "gadget", "linjector", "substrate", "xposedbridge",
+            "gum-js", "re.frida", "dobby", "libedxp", "edxposed", "yahfa", "sandhook", "epic.hook"};
+    private static final String[] BAD_COMM = {"gum-js-loop", "pool-frida", "gmain", "frida"};
+
+    /** 重度反调试/反注入：JDWP、TracerPid、maps/task 里的调试与注入框架特征、frida 默认端口探测 */
+    private static boolean debugged() {
+        try {
+            if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) return true;
+        } catch (Throwable ignored) {
+        }
+        if (tracerPid()) return true;
+        // /proc/self/maps 扫特征
         BufferedReader m = null;
         try {
             m = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/self/maps"), "UTF-8"), 8192);
             String ln;
             while ((ln = m.readLine()) != null) {
                 String s = ln.toLowerCase();
-                if (s.indexOf("frida") >= 0 || s.indexOf("gadget") >= 0 || s.indexOf("linjector") >= 0
-                        || s.indexOf("substrate") >= 0 || s.indexOf("xposedbridge") >= 0) {
-                    return true;
+                for (String k : BAD_MAPS) {
+                    if (s.indexOf(k) >= 0) return true;
                 }
             }
         } catch (Throwable ignored) {
@@ -116,6 +140,47 @@ final class CoreBridge {
             if (m != null) try {
                 m.close();
             } catch (Throwable ignored) {
+            }
+        }
+        // /proc/self/task/*/comm 扫 frida 线程名
+        try {
+            File td = new File("/proc/self/task");
+            File[] ts = td.listFiles();
+            if (ts != null) {
+                for (File t : ts) {
+                    BufferedReader cr = null;
+                    try {
+                        cr = new BufferedReader(new InputStreamReader(new FileInputStream(new File(t, "comm")), "UTF-8"), 64);
+                        String cn = cr.readLine();
+                        if (cn == null) continue;
+                        String lc = cn.toLowerCase();
+                        for (String k : BAD_COMM) {
+                            if (lc.indexOf(k) >= 0) return true;
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (cr != null) try {
+                            cr.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // frida-server 默认端口探测（127.0.0.1:27042 / 27043）
+        for (int port : new int[]{27042, 27043}) {
+            Socket sk = null;
+            try {
+                sk = new Socket();
+                sk.connect(new InetSocketAddress("127.0.0.1", port), 80);
+                return true;
+            } catch (Throwable ignored) {
+            } finally {
+                if (sk != null) try {
+                    sk.close();
+                } catch (Throwable ignored) {
+                }
             }
         }
         return false;
@@ -224,6 +289,11 @@ final class CoreBridge {
 
     private static Object call(Context ctx, String method, Class<?>[] types, Object... args) {
         try {
+            // 每次调用前做轻量反调试 + 签名复核：中途被附加调试器 / 被重签，功能立刻停摆
+            if (quickTamper() || !signerOk(ctx)) {
+                boot = null;
+                return null;
+            }
             Class<?> e = entry(ctx);
             if (e == null) return null;
             Method m = e.getMethod(method, types);
@@ -283,6 +353,10 @@ final class CoreBridge {
     static String deploy(Context ctx) {
         Object r = call(ctx, "deploy", new Class[]{Context.class}, ctx);
         return r instanceof String ? (String) r : "ERR";
+    }
+
+    static void stopBackend(Context ctx) {
+        call(ctx, "stopBackend", new Class[]{Context.class}, ctx);
     }
 
     static void setEnabled(Context ctx, boolean en) {
