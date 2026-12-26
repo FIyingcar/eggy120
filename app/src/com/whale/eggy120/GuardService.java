@@ -26,10 +26,15 @@ public final class GuardService extends Service {
             }
         }
         CoreBridge.startGuard(this);
+        LoopServer.start(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!getSharedPreferences("st", MODE_PRIVATE).getBoolean("e0", false)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         CoreBridge.startGuard(this);
         CoreBridge.wake();
         return START_STICKY;

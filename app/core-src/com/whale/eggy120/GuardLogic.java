@@ -31,6 +31,15 @@ public final class GuardLogic {
      *   [18:05:40.434] M [SCRIPT] 2026-12-24 18:05:40,434 -  - NpkPostStage - INFO - enter
      */
     public static boolean isPipelineBusy(String tail) {
+        return isPipelineBusy(tail, 0, 0);
+    }
+
+    /**
+     * logMtimeMs/nowMs > 0 时加一道陈旧判定：日志超过 10 分钟没再更新（游戏进程已死，更新流程被中途打断），
+     * 末尾遗留的 "enter" 不再算「正在更新」，避免守卫永远误以为在更新。
+     */
+    public static boolean isPipelineBusy(String tail, long logMtimeMs, long nowMs) {
+        if (logMtimeMs > 0 && nowMs > logMtimeMs && nowMs - logMtimeMs > 10L * 60 * 1000) return false;
         if (tail == null || tail.length() == 0) return false;
         String[] lines = tail.split("\n");
         for (int i = lines.length - 1; i >= 0; i--) {

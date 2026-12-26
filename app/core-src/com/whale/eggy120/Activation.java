@@ -63,6 +63,10 @@ final class Activation {
 
     /** 经 Shizuku 以 shell 身份跑 sh 命令并返回输出；失败返回 null */
     private static String sh(String cmd) {
+        return sh(cmd, 8192);
+    }
+
+    private static String sh(String cmd, int maxBytes) {
         Process p = null;
         try {
             Class<?> sc = Class.forName("rikka.shizuku.Shizuku");
@@ -78,7 +82,7 @@ final class Activation {
                     int n = in.read(buf);
                     if (n < 0) break;
                     bos.write(buf, 0, n);
-                    if (bos.size() > 8192) break;
+                    if (bos.size() > maxBytes) break;
                 }
             } catch (Throwable ignored) {
             }

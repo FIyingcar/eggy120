@@ -33,8 +33,8 @@ final class Notifier {
         PendingIntent pi = PendingIntent.getActivity(ctx, 1, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(ctx, CH_GUARD)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("后台护航中")
-                .setContentText("监控游戏更新与脚本状态")
+                .setContentTitle("egg120 守护中")
+                .setContentText("监控游戏更新与脚本状态（点「停止补丁」即退出）")
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();

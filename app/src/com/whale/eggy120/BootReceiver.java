@@ -11,6 +11,11 @@ public final class BootReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
         String a = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a) && !"android.intent.action.QUICKBOOT_POWERON".equals(a)) return;
+        // 补丁开关没开：不开守卫、不起前台服务
+        try {
+            if (!context.getSharedPreferences("st", android.content.Context.MODE_PRIVATE).getBoolean("e0", false)) return;
+        } catch (Throwable ignored) {
+        }
         try {
             Intent i = new Intent(context, GuardService.class);
             if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(i);

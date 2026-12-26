@@ -48,13 +48,11 @@ final class Locker {
     }
 
     private final Context ctx;
-    private final SharedPreferences sp;
     private final SecureRandom rnd = new SecureRandom();
     private byte[] keyCache;
 
     Locker(Context ctx) {
         this.ctx = ctx.getApplicationContext();
-        this.sp = this.ctx.getSharedPreferences("v", Context.MODE_PRIVATE);
     }
 
     // ---------------------------------------------------------------- 随机命名
@@ -107,7 +105,7 @@ final class Locker {
     }
 
     private byte[] derive(String role) {
-        byte[] salt = hex(sp.getString("q0", ""));
+        byte[] salt = hex(Kv.get(ctx, "q0", ""));
         if (salt == null) salt = new byte[16];
         byte[] k = masterKey();
         return sha256(k, role.getBytes(), salt, null);
@@ -141,7 +139,7 @@ final class Locker {
     }
 
     private File f(String key) {
-        String p = sp.getString(key, null);
+        String p = Kv.get(ctx, key, null);
         if (p == null) return null;
         File f = new File(filesDir(), p);
         // 防路径穿越
@@ -157,10 +155,13 @@ final class Locker {
 
     /** 初始化（幂等）：生成 5 个随机路径与密钥碎片 */
     synchronized void ensureInit() {
-        if (sp.contains("p0") && sp.contains("q3") && sp.contains("q4")) return;
+        if (Kv.has(ctx, "p0") && Kv.has(ctx, "q3") && Kv.has(ctx, "q4")) {
+            cleanupOrphans();
+            return;
+        }
         try {
-            // 清理旧的半初始化
-            sp.edit().clear().commit();
+            // 清理旧的半初始化（只清本仓的键，不碰补丁开关/最近触发）
+            Kv.remove(ctx, "p0", "p1", "p2", "p3", "p4", "q0", "q3", "q4");
             String[] paths = new String[5];
             for (int i = 0; i < 5; i++) {
                 boolean dup;
@@ -197,22 +198,54 @@ final class Locker {
             writeAtomic(new File(filesDir(), paths[1]), noise(256));
             writeAtomic(new File(filesDir(), paths[2]), noise(256));
 
-            SharedPreferences.Editor ed = sp.edit();
-            ed.putString("p0", paths[0]); // meta
-            ed.putString("p1", paths[1]); // backup A
-            ed.putString("p2", paths[2]); // backup B
-            ed.putString("p3", paths[3]); // share A
-            ed.putString("p4", paths[4]); // share B
-            ed.putString("q0", hex(salt));
-            ed.putInt("q3", offA);
-            ed.putInt("q4", offB);
-            ed.commit();
+            Kv.put(ctx, "p0", paths[0]); // meta
+            Kv.put(ctx, "p1", paths[1]); // backup A
+            Kv.put(ctx, "p2", paths[2]); // backup B
+            Kv.put(ctx, "p3", paths[3]); // share A
+            Kv.put(ctx, "p4", paths[4]); // share B
+            Kv.put(ctx, "q0", hex(salt));
+            Kv.put(ctx, "q3", String.valueOf(offA));
+            Kv.put(ctx, "q4", String.valueOf(offB));
             keyCache = null;
 
             // 先写一份无备份的 meta（标记已初始化）
             storeMeta(0, new byte[32]);
+            cleanupOrphans();
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** 删掉 files 目录里不属于当前 5 个路径的文件与空目录（历史残留的孤儿），保证私有目录里只此 5 个 */
+    private void cleanupOrphans() {
+        try {
+            java.util.HashSet<String> keep = new java.util.HashSet<>();
+            for (String k : new String[]{"p0", "p1", "p2", "p3", "p4"}) {
+                File f = f(k);
+                if (f != null) keep.add(f.getCanonicalPath());
+            }
+            keep.add(new File(filesDir(), GuardEngine.STATE_NAME).getCanonicalPath());
+            deleteOther(filesDir(), keep);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void deleteOther(File dir, java.util.HashSet<String> keep) {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File c : list) {
+            try {
+                String cp = c.getCanonicalPath();
+                if (keep.contains(cp)) continue;
+                if (c.isDirectory()) {
+                    deleteOther(c, keep);
+                    String[] left = c.list();
+                    if (left != null && left.length == 0) c.delete();
+                } else {
+                    c.delete();
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -227,7 +260,8 @@ final class Locker {
         try {
             byte[] fa = readAll(f("p3"));
             byte[] fb = readAll(f("p4"));
-            int offA = sp.getInt("q3", 0), offB = sp.getInt("q4", 0);
+            int offA = Integer.parseInt(Kv.get(ctx, "q3", "0"));
+            int offB = Integer.parseInt(Kv.get(ctx, "q4", "0"));
             if (fa == null || fb == null || fa.length < offA + 32 || fb.length < offB + 32) return null;
             byte[] k = new byte[32];
             for (int i = 0; i < 32; i++) k[i] = (byte) (fa[offA + i] ^ fb[offB + i]);
@@ -378,8 +412,9 @@ final class Locker {
                 if (f != null) f.delete();
             }
             // 目录里空壳留着也没关系
-            sp.edit().clear().commit();
+            Kv.remove(ctx, "p0", "p1", "p2", "p3", "p4", "q0", "q3", "q4");
             keyCache = null;
+            cleanupOrphans();
         } catch (Throwable ignored) {
         }
     }

@@ -33,11 +33,19 @@ final class BackendClient {
     static BackendClient open(Context ctx) {
         SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences("st", Context.MODE_PRIVATE);
         String rootRel = sp.getString("s5", null);
-        int port = sp.getInt("s9", 0);
-        if (rootRel == null || port <= 0) return null;
+        if (rootRel == null) return null;
         File ext = ctx.getExternalFilesDir(null);
         if (ext == null) return null;
         File root = new File(ext, rootRel);
+        // 端口以 shell 后端写出的 p 文件为准（SharedPreferences 落盘不可靠）
+        int port = 0;
+        try {
+            String ps = readSmall(new File(root, "p"));
+            if (ps != null) port = Integer.parseInt(ps.trim());
+        } catch (Throwable ignored) {
+        }
+        if (port <= 0) port = sp.getInt("s9", 0);
+        if (port <= 0) return null;
         File tf = new File(root, "t");
         try {
             String token = readSmall(tf);

@@ -15,8 +15,8 @@ DEV_PKG="com.whale.eggy120.helper"
 CORE_KEY="a76f91308eae8679bf4c4888da98203e"
 PKG=""
 JPKG=""
-VER_NAME="1.1"
-VER_CODE="2"
+VER_NAME="1.2"
+VER_CODE="3"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -78,10 +78,11 @@ for dp, dn, fns in os.walk("backend/src"):
             cp(os.path.join(dp, fn), os.path.join("build/gen/backend", fn))
 PY
 
-# 1b) LSPosed 通道副本（xp 包）：补丁引擎 + LsposedHook，编进 primary dex，由游戏进程里的 LSPosed 调用
+# 1b) LSPosed 通道副本（xp 包）：补丁引擎 + GuardLogic + LsposedHook，编进 primary dex，由游戏进程里的 LSPosed 调用
 "D:/python/python.exe" - <<PY
 import os
 JP = "$JPKG"
+PKG = "$PKG"
 SHARED = ["Tables.java","Rotor.java","Mode3.java","Marshal.java","NpkPatcher.java"]
 os.makedirs("build/gen/xp", exist_ok=True)
 for fn in SHARED:
@@ -89,10 +90,14 @@ for fn in SHARED:
     s = s.replace("package com.whale.eggy120;", "package com.whale.eggy120.xp;")
     s = s.replace("com.whale.eggy120", JP)
     open(os.path.join("build/gen/xp", fn), "w", encoding="utf-8").write(s)
+gl = open(os.path.join("core-src/com/whale/eggy120", "GuardLogic.java"), encoding="utf-8").read()
+gl = gl.replace("package com.whale.eggy120;", "package com.whale.eggy120.xp;").replace("com.whale.eggy120", JP)
+open("build/gen/xp/GuardLogic.java", "w", encoding="utf-8").write(gl)
 for dp, dn, fns in os.walk("xposed-src"):
     for fn in fns:
         if fn.endswith(".java"):
-            s = open(os.path.join(dp, fn), encoding="utf-8").read().replace("com.whale.eggy120", JP)
+            s = open(os.path.join(dp, fn), encoding="utf-8").read()
+            s = s.replace("com.whale.eggy120", JP).replace("__APP_PKG__", PKG)
             open(os.path.join("build/gen/xp", fn), "w", encoding="utf-8").write(s)
 PY
 
@@ -105,7 +110,7 @@ PY
 JP_PATH=$("D:/python/python.exe" -c "print('$JPKG'.replace('.','/'))")
 "D:/python/python.exe" - <<PY
 import os, zipfile
-CORE = {"Tables","Rotor","Mode3","Marshal","NpkPatcher","GuardLogic","Locker","BackendClient",
+CORE = {"Tables","Rotor","Mode3","Marshal","NpkPatcher","GuardLogic","Locker","BackendClient","Kv",
         "GuardEngine","Activation","Paths","GuardRuntime","Bootstrap"}
 root = "build/classes"
 pre = "$JP_PATH/"
@@ -184,18 +189,14 @@ with zipfile.ZipFile("build/unsigned.apk", "w", zipfile.ZIP_DEFLATED) as out:
     for an in ("b.jar", "d.dat"):
         if ("assets/" + an) not in names:
             out.write("build/assets/" + an, "assets/" + an)
-    # LSPosed：入口类 + 模块元数据
+    # LSPosed：只走经典（legacy）入口。不要写 META-INF/xposed/*，否则模块同时带 modern 身份，
+    # LSPosed 2.x 会按 libxposed API 102 去加载入口（本模块入口是 IXposedHookLoadPackage），结果静默不加载。
     out.writestr("assets/xposed_init", "$JPKG.XposedEntry")
-    out.writestr("META-INF/xposed/java_init.list", "$JPKG.XposedEntry")
-    out.writestr("META-INF/xposed/scope.list", "com.netease.party")
-    out.writestr("META-INF/xposed/module.prop",
-        "id=$PKG\nname=Eggy120\nversionName=$VER_NAME\nversionCode=$VER_CODE\nauthor=whale\n"
-        "description=Eggy Party 120fps auto-patcher (LSPosed + Shizuku)\n")
 PY
 
 # 9) 对齐 + 签名
 "$BT/zipalign.exe" -f -p 4 build/unsigned.apk build/aligned.apk
-OUT="build/eggy120-helper-${VER_NAME}-${PKG}.apk"
+OUT="build/egg120-${VER_NAME}-${PKG}.apk"
 "$JDK/java" -jar "$BT/lib/apksigner.jar" sign --ks "$KS" --ks-key-alias eggy120 \
   --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" --out "$OUT" build/aligned.apk
 "$JDK/java" -jar "$BT/lib/apksigner.jar" verify --print-certs "$OUT" | head -3

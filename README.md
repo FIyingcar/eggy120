@@ -1,4 +1,4 @@
-# eggy120 — 蛋仔派对 120 帧补丁（LSPosed 模块 + 免 root 伴侣 App）
+# egg120 — 蛋仔派对 120 帧补丁（LSPosed 模块 + 免 root 伴侣 App）
 
 > # ⚠️ 免责声明 / DISCLAIMER（使用前必读，全文见 [DISCLAIMER.md](DISCLAIMER.md)）
 >
@@ -37,8 +37,12 @@
 
 ## LSPosed 模块
 
-> 新版本起 **LSPosed 入口已并入伴侣 App**（`app/` 构建出的 APK 同时带 LSPosed 模块元数据：`xposedmodule` meta-data、`assets/xposed_init`、`META-INF/xposed/*`）。
-> 启用模块并把作用域勾选「蛋仔派对」即可；`module/` 保留作旧独立模块与补丁引擎源。
+> 新版本起 **LSPosed 入口已并入伴侣 App**，且只走**经典（legacy）模块身份**：
+> manifest 里带 `xposedmodule` / `xposedminversion` meta-data，APK 里放 `assets/xposed_init` 指向入口类。
+> **不要再写 `META-INF/xposed/*`**（`java_init.list` / `scope.list` / `module.prop`）：LSPosed 2.x 见到它会把模块当
+> modern libxposed API 102 模块去加载入口，而本模块入口是经典 `IXposedHookLoadPackage`，结果是静默不加载、日志一行都没有。
+> 模块 id 就是 App 的随机包名；在 LSPosed 管理器里启用「egg120」并把作用域勾上「蛋仔派对」即可。
+> `module/` 保留作旧独立模块与补丁引擎源。
 
 ### 旧独立模块（module/）
 
@@ -68,6 +72,8 @@
 
 ### 启动链路（与 LSPosed 版相同的守卫）
 
+- 界面按钮：「开始补丁」= 打开补丁开关 + 起前台服务与守卫线程 + 立刻打一次补丁；
+  「停止补丁」= 关开关 + 守卫退出 + 立刻用备份/反向还原改回原版；开补丁后一直守着，直到用户点停止。
 - 守卫线程 20 秒一轮；游戏窗口出现（无障碍事件）立刻唤醒；读游戏 `log.txt` 判断更新中；
   更新中且当前文件是我们的补丁版 → 用备份还原原版；更新结束 +5 秒宽限再注入。
 - 打补丁流程：`COPY` 脚本到 App 外部工作副本 → `NpkPatcher.patchFileSafe` → 把被改条目的原始字节
@@ -78,13 +84,15 @@
 ### 数据与隐蔽
 
 - **每次构建随机包名**（`com.<词><词>.<词>`），每次构建随机 Java 命名空间（manifest 组件类名随之随机）；
-  仅图标/应用名固定（「蛋仔120帧助手」）。
+  仅图标/应用名固定（「egg120」）。
 - 默认包名 `com.whale.eggy120.helper` 的 dev 构建（`--dev`）启动自检命中后**拒绝提供功能**，引导安装随机版。
+- **状态文件** `filesDir/.s`（每行 `k=v`，自研 `Kv`）：补丁开关 `en`、LSPosed 最近触发 `ls`、私有仓 5 文件路径、盐等。
+  原因：本机 App 的 `SharedPreferences` 只进内存不落盘（进程一死就回滚），所以全部状态直接读写文件。
 - **私有目录加密仓**（`Locker`，`/data/user/0/<pkg>/files/<随机目录>/`）：
   每次安装固定 5 个随机名文件（随机斜杠分层 + 驼峰 + 3 位随机后缀 + 随机扩展名），角色分别是
   加密索引、备份 A、备份 B（镜像）、主密钥碎片 A、主密钥碎片 B（藏在 2KB 噪声里）。
   备份内容 = 被改条目的原始加密字节（约 76KB），AES-256-GCM 加密；主密钥 `K = shareA XOR shareB` 仅运行时重组，
-  分角色密钥 `SHA-256(K || role || salt)`；salt 存私有 SharedPreferences。
+  分角色密钥 `SHA-256(K || role || salt)`；salt 存 `.s`。
 - 清「清理备份数据」只删私有备份/工作副本，不影响正在运行的后端。
 - 敏感字面量（补丁锚点、路径、密钥、socket、token）不放在主 dex；`core.dex` 明文不出现在 APK 中。
 
@@ -108,10 +116,11 @@
 
 ### 权限
 
-`INTERNET`（本机回环）、`POST_NOTIFICATIONS`（状态通知）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE(_SPECIAL_USE)`、
+`INTERNET`（本机回环：回环查询端口与后端随机端口）、`POST_NOTIFICATIONS`（状态通知）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE(_SPECIAL_USE)`、
 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`、`WRITE_SECURE_SETTINGS`（经 Shizuku 给自己授）、
 `moe.shizuku.manager.permission.API_V23`（Shizuku 客户端标识）。
-无障碍服务只在 `com.netease.party` 窗口出现时触发检查，不读取屏幕内容。
+另导出一个只读 `EggProvider`（`authorities=<pkg>.s`，仅 `call("q")` 返回开关，不接受任何写操作），作 LSPosed 通道查询开关的备路。
+无障碍服务 label「egg120自启动」，只在 `com.netease.party` 窗口出现时触发检查，不读取屏幕内容。
 
 ### 构建
 
@@ -123,7 +132,7 @@ Shizuku API jar（`SHIZUKU_JAR`，本机 `D:/工作区/.build-tools/shizuku-13.1
 
 ```bash
 ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU_JAR=/path/to/shizuku-13.1.5.jar bash app/build.sh
-# 每次执行自动随机 应用包名 + Java 命名空间；产物 app/build/eggy120-helper-<ver>-<pkg>.apk
+# 每次执行自动随机 应用包名 + Java 命名空间；产物 app/build/egg120-<ver>-<pkg>.apk
 # 仅开发/测试拦截路径：bash app/build.sh --dev
 ```
 
@@ -133,36 +142,50 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU
 
 ### LSPosed 通道（与 Shizuku 通道并存）
 
-- App 的 APK 同时是 LSPosed 模块：`assets/xposed_init` 指向 `XposedEntry`，LSPosed 在游戏进程启动早期
-  （Application 创建前）回调 `XposedEntry.handleLoadPackage`，调用 `xp` 包里的 `LsposedHook`（旧独立模块同款逻辑）：
-  同步读 `script.npk` 打补丁、写条目级备份 `.eggy120_orig` 与缓存戳 `.eggy120_cache`；之后起 20 秒守卫线程
-  （读 `NeoX/log.txt` 判更新 → 还原 → 结束 +5 秒注入；文件戳变了重打；4 个补丁点全丢停手）。
-- `xp` 包是补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`）的 primary dex 副本，随主 dex 一起 R8 混淆
+- App 的 APK 同时是 LSPosed 模块（经典 legacy 身份，见上）：`XposedEntry.handleLoadPackage` → `xp.LsposedHook.onLoad`
+  只挂 `android.app.Application.onCreate` 的 after 钩子（Application 没声明 attachBaseContext，挂它会 NoSuchMethodError）；
+  等 `StubApp` / `NtSdkApplication` 的 onCreate 回调后拿 Context 干活。
+  - 构建坑：Xposed stub 的 `XposedHelpers.findAndHookMethod` 返回类型必须是 `XC_MethodHook.Unhook`
+    （写 Object 运行期就是 `NoSuchMethodError`，且被 catch 吞掉像没触发）；`XC_MethodHook` 匿名子类的
+    `afterHookedMethod` 保留原名（R8 不会改覆写库方法的名字）。
+- **无痕**：不在游戏目录写 `.eggy120_orig` / `.eggy120_cache` / `.eggy120_tmp`（启动顺手删旧残留）；
+  需要还原时用 `NpkPatcher.unpatchFile` 反向还原回官方原版字节。
+- **开关与「最近触发」**：App 进程里 `LoopServer` 监听 `127.0.0.1:47321`（`GuardService.onCreate` 与 `MainActivity.onCreate` 各启动一次，幂等）。
+  游戏进程里的模块连回环问 `q` → 回 `e=1`/`e=0`；App 同时把 `ls=时间戳` 写进 `.s`（3 秒节流），主界面
+  「LSPosed 通道 · 最近触发 xx」就读它。回环主路走 socket 是因为跨应用 `ContentProvider`（`EggProvider`）在游戏进程里
+  被 Android 11+ 包可见性拦成 `Unknown authority`，只能当备路。查询在子线程做（主线程直连 127.0.0.1 会
+  `NetworkOnMainThreadException`），主线程最多等 700ms。
+- **开关三态**：1=开、0=关、-1=未知（App 没跑/端口不通）。未知时模块什么都不动（不补也不还原）；明确 0 才还原、明确 1 才补。
+- 流程：`en=1` → 更新中？先还原、等更新结束 +5 秒再打；不在更新 → 同步 `apply`（dry 看 changed，已补过零改动）→ 起 20 秒守卫
+  （每轮查开关；`en=0` 退出；文件戳变了等 1.2 秒稳定后重打；4 点全丢停手）。`en=0` 时启动若发现是补丁版也顺手还原。
+- `xp` 包是补丁引擎（`Tables/Rotor/Mode3/Marshal/NpkPatcher`）+ `GuardLogic` 的 primary dex 副本，随主 dex 一起 R8 混淆
   （不与 core.dex 的 `q.*` 冲突）；`XposedEntry` 类名被 keep（构建期换成随机 Java 命名空间）。
-- 双通道：LSPosed 在游戏进程里改、Shizuku 通道在 App 进程里改；两边都幂等（已打补丁零改动、更新中先还原），
-  备份分别是游戏目录的 `.eggy120_orig` 与私有加密仓，内容一致。
+- 双通道：LSPosed 在游戏进程里改、Shizuku 通道在 App 进程里改；两边共用同一个开关 `.s[en]`、同一套补丁引擎、都幂等（已补零改动、更新中先还原）。
 - 不需要 LSPosed 也能用（Shizuku 通道）；不 root 也能用 LSPosed（LSPosed 需 root）。
 
 ### 已知限制 / 注意
 
 - 需要手机已安装并启动 **Shizuku**（root 或无线调试启动均可）；Shizuku 服务重启/手机重启后需重新启动 Shizuku。
-- **每次版本换随机包名 = 全新安装**：Shizuku 授权、无障碍、电池优化、App 私有备份都要重新来一遍（授权点一下即可）。
-- 重装后备份为空：第一次检查时若脚本已是补丁版，会反向还原重建备份。
-- LSPosed 模块仍按原包名 `com.whale.eggy120` 发布；App 的随机包名与它互不影响。
+- **每次版本换随机包名 = 全新安装**：Shizuku 授权、LSPosed 启用与作用域、无障碍、电池优化、App 私有备份都要重新来一遍。
+- 重装后备份为空：第一次开始补丁时若脚本已是补丁版，会反向还原重建备份。
+- LSPosed 通道的开关要能问到 App：App 进程不在（没打开过 App，也没点「开始补丁」让前台服务保活）时查询结果是未知 → 不补不改；
+  点「开始补丁」后前台服务保活 App 进程，回环端口常驻。旧独立模块 `module/` 仍按原包名 `com.whale.eggy120` 发布。
 - 不包含任何网文原文；词表使用通用二次元/普通词/拼音，可在本地 `.words.local` 自行替换。
 
 ## 目录
 
 ```
 module/                     LSPosed 模块（Xposed 入口 + 共享补丁引擎 + 守卫）
-app/                        免 root 伴侣 App
+app/                        免 root 伴侣 App（同时是 LSPosed 模块）
   src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)/XposedEntry(LSPosed 入口)
-  core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation(Shizuku 激活)
+                            EggProvider(只读开关 provider，备路)/LoopServer(回环开关与最近触发，主路)
+  core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation(Shizuku 激活)、Kv(状态文件 .s)
   xposed-src/               LSPosed 通道的补丁逻辑（xp 包，随 primary dex 混淆；游戏进程内运行）
   backend/                  app_process 常驻后端（b.jar）
   core.pro / primary.pro    R8 规则（构建期替换包名）
   AndroidManifest.xml       package 占位 __PACKAGE__，构建期替换
   build.sh                  构建脚本（见上）
+module/stubs/               Xposed 编译期 stub（不打包；签名须与 LSPosed 运行时一致）
 tools/CryptTool.java        core.dex 加解密工具（构建期）
 tools/.words.local          私有词表（gitignore）
 DISCLAIMER.md / LICENSE / THIRD_PARTY_NOTICES.md

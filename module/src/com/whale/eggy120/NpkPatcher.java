@@ -698,11 +698,86 @@ final class NpkPatcher {
         return r;
     }
 
-    /** 快速判断是否已打过补丁（不写文件）：任意一个目标 pyc 已含 120 文案即可认为已打 */
-    static boolean isAlreadyPatched(byte[] fileBytes) {
-        // 简化：用文件里是否包含明文 "UI_SETTING_FPS_MODE_120"（pyc 内的常量串在压缩前不会出现在 npk 里，所以此法不可靠）
-        return false;
+    /**
+     * 只读检测：文件当前是否已是补丁形态（render 三处已改、且 setting 含 UI_SETTING_FPS_MODE_120 常量）。
+     * 给无备份的 LSPosed 通道用（它不落盘任何状态文件，只能从文件内容判断）。
+     */
+    static boolean looksPatched(File f) {
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(f, "r");
+            long flen = raf.length();
+            if (flen <= 24 || flen > Integer.MAX_VALUE) return false;
+            byte[] d = new byte[(int) flen];
+            raf.readFully(d);
+            int count = le32(d, 4), ioff = le32(d, 20);
+            if (count <= 0 || ioff <= 0 || (long) ioff + count * 28 > flen) return false;
+            byte[] idx = Arrays.copyOfRange(d, ioff, ioff + count * 28);
+            Mode3.decryptIndex(idx, 0, idx.length);
+            boolean renderP = false, settingP = false;
+            for (int i = 0; i < count; i++) {
+                int e = i * 28;
+                int off = le32(idx, e + 4), ln = le32(idx, e + 8), orig = le32(idx, e + 12);
+                if (off <= 0 || ln <= 0 || (long) off + ln > flen) continue;
+                byte[] raw = Arrays.copyOfRange(d, off, off + ln);
+                byte[] pyc;
+                try { pyc = decodeEntry(raw, orig); } catch (Exception ex) { continue; }
+                if (!renderP && contains(pyc, K_RENDER) && contains(pyc, "ALLOW_120_NON_PC".getBytes(StandardCharsets.US_ASCII))) {
+                    renderP = renderPatched(pyc);
+                } else if (!settingP && contains(pyc, K_SETTING) && contains(pyc, "UI_SETTING_FPS_MODE_LOW".getBytes(StandardCharsets.US_ASCII))) {
+                    try {
+                        Marshal.CodeObj r = Marshal.parse(pyc);
+                        settingP = constStrIdx(r.consts, S_120) >= 0;
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (renderP && settingP) return true;
+            }
+            return renderP && settingP;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (raf != null) try { raf.close(); } catch (Throwable ignored) {}
+        }
     }
+
+    private static boolean renderPatched(byte[] pyc) {
+        try {
+            Marshal.CodeObj root = Marshal.parse(pyc);
+            List<Marshal.CodeObj> all = new ArrayList<>();
+            collect(root, all);
+            Marshal.CodeObj init = null, cls = null, refresh = null;
+            for (Marshal.CodeObj c : all) {
+                String nm = s(c.name);
+                if ("__init__".equals(nm) && nameIdx(c, "_high_fps_120") >= 0) init = c;
+                else if ("RenderManager".equals(nm)) cls = c;
+                else if ("_refresh_fps_set".equals(nm)) refresh = c;
+            }
+            if (init == null || cls == null || refresh == null) return false;
+            int ti = nameIdx(init, "True"), hi = nameIdx(init, "_high_fps_120");
+            if (ti < 0 || hi < 0 || init.codeStart < 0) return false;
+            byte[] newP1 = {0x6d, (byte) ti, (byte) (ti >> 8), (byte) 0x83, 0, 0, (byte) 0xa7, (byte) hi, (byte) (hi >> 8)};
+            if (indexOfRange(pyc, newP1, init.codeStart, init.codeStart + init.code.length) < 0) return false;
+            int ti2 = nameIdx(cls, "True"), ai = nameIdx(cls, "ALLOW_120_NON_PC");
+            if (ti2 < 0 || ai < 0 || cls.codeStart < 0) return false;
+            byte[] newP2 = {(byte) 0xae, (byte) ti2, (byte) (ti2 >> 8), (byte) 0xaa, (byte) ai, (byte) (ai >> 8)};
+            if (indexOfRange(pyc, newP2, cls.codeStart, cls.codeStart + cls.code.length) < 0) return false;
+            int base = refresh.codeStart, len = refresh.code.length;
+            int p8 = 0;
+            if (base >= 0) {
+                for (int i = base; i + 6 < base + len; i++) {
+                    if (pyc[i] == 0x2c && pyc[i + 1] == (byte) 0x85 && pyc[i + 4] == (byte) 0xa1
+                            && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
+                        p8++;
+                    }
+                }
+            }
+            return p8 > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // ======================= 反向还原（重装后已有补丁但备份丢失时重建原版备份） =======================
 
     /** 扫描文件找出 render/setting 两个条目当前的原始加密字节：返回 [{offset, raw}] */

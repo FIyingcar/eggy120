@@ -23,7 +23,53 @@ final class GuardEngine {
     static volatile String lastState = "IDLE";
     private static final Object LOCK = new Object();
 
+    /** 旧版 LSPosed / 独立模块在游戏目录留下的痕迹文件（新版不再产生，启动时清理） */
+    static final String[] LEGACY_FILES = {
+            "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/Documents/.eggy120_orig",
+            "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/Documents/.eggy120_cache",
+            "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/Documents/.eggy120_tmp"
+    };
+
     private GuardEngine() {}
+
+    /** 补丁总开关（用户点「开始补丁」/「停止补丁」控制；Shizuku 通道与 LSPosed 通道共用这一个开关） */
+    static final String STATE_NAME = Kv.FILE_NAME;
+
+    static boolean isEnabled(Context ctx) {
+        return "1".equals(Kv.get(ctx, "en", "0"));
+    }
+
+    static long seenAt(Context ctx) {
+        try {
+            return Long.parseLong(Kv.get(ctx, "ls", "0"));
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    static void setEnabled(Context ctx, boolean en) {
+        Kv.put(ctx, "en", en ? "1" : "0");
+    }
+
+    static void setSeenAt(Context ctx, long ts) {
+        Kv.put(ctx, "ls", String.valueOf(ts));
+    }
+
+    /** 清掉旧版模块在游戏目录里留的痕迹文件（.eggy120_orig/.eggy120_cache/.eggy120_tmp）；需要后端可用 */
+    static void cleanLegacy(Context ctx) {
+        try {
+            ctx = ctx.getApplicationContext();
+            BackendClient bc = BackendClient.open(ctx);
+            if (bc == null || !bc.ping()) return;
+            for (String p : LEGACY_FILES) {
+                try {
+                    bc.rm(p);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     static String stampOf(long[] st) {
         return st[1] + " " + st[0];
@@ -46,12 +92,13 @@ final class GuardEngine {
         ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit().remove("s4").commit();
     }
 
-    /** 轻量状态（不复制整包）：PATCHED / UNPATCHED / NO_BACKEND / NO_SCRIPT */
+    /** 轻量状态（不复制整包）：PATCHED / UNPATCHED / STOPPED / NO_BACKEND / NO_SCRIPT */
     static String status(Context ctx) {
         ctx = ctx.getApplicationContext();
         try {
             BackendClient bc = BackendClient.open(ctx);
             if (bc == null || !bc.ping()) return "NO_BACKEND";
+            if (!isEnabled(ctx)) return "STOPPED";
             long[] st = bc.stat(SCRIPT);
             if (st == null) return "NO_SCRIPT";
             return cacheHit(ctx, stampOf(st)) ? "PATCHED" : "UNPATCHED";
@@ -63,6 +110,10 @@ final class GuardEngine {
     static String tick(Context ctx) {
         synchronized (LOCK) {
             ctx = ctx.getApplicationContext();
+            if (!isEnabled(ctx)) {
+                lastState = "STOPPED";
+                return "STOPPED";
+            }
             String res;
             try {
                 res = doTick(ctx);
@@ -86,13 +137,25 @@ final class GuardEngine {
     private static String doTick(Context ctx) {
         BackendClient bc = BackendClient.open(ctx);
         if (bc == null || !bc.ping()) return "NO_BACKEND";
+        for (String p : LEGACY_FILES) {
+            try {
+                bc.rm(p);
+            } catch (Throwable ignored) {
+            }
+        }
 
         long[] st = bc.stat(SCRIPT);
         if (st == null) return "NO_SCRIPT";
         String stamp = stampOf(st);
 
         byte[] tail = bc.tail(GAME_LOG, LOG_TAIL_BYTES);
-        boolean busy = tail != null && GuardLogic.isPipelineBusy(GuardLogic.tailText(tail, LOG_TAIL_BYTES));
+        long logMtime = 0;
+        try {
+            long[] lgs = bc.stat(GAME_LOG);
+            if (lgs != null) logMtime = lgs[1]; // STAT 返回的已经是毫秒
+        } catch (Throwable ignored) {
+        }
+        boolean busy = tail != null && GuardLogic.isPipelineBusy(GuardLogic.tailText(tail, LOG_TAIL_BYTES), logMtime, System.currentTimeMillis());
 
         if (busy) {
             if (cacheHit(ctx, stamp)) {
@@ -101,7 +164,10 @@ final class GuardEngine {
                 bc.rm(new File(bc.workRoot, "cur.bin").getAbsolutePath());
                 return ok ? "UPDATING_RESTORED" : "UPDATING_NO_BACKUP";
             }
-            return "UPDATING";
+            // 没有 cache 戳：可能是原版，也可能是 LSPosed 通道打的补丁（不走 App 的 cache）。
+            // restoreFromBackup 对原版返回 false（不会写文件），对补丁版会还原。
+            boolean restored = restoreFromBackup(ctx, bc);
+            return restored ? "UPDATING_RESTORED" : "UPDATING";
         }
 
         if (cacheHit(ctx, stamp)) return "OK_CACHED";
@@ -181,29 +247,33 @@ final class GuardEngine {
         }
     }
 
-    /** 用加密备份的原条目字节把脚本里的补丁回退成原版（更新前用） */
+    /** 把脚本里的补丁回退成原版：优先用加密备份的原条目字节；没有备份（比如 LSPosed 通道打的补丁）就反向还原 */
     static boolean restoreFromBackup(Context ctx, BackendClient bc) {
         Locker.BackupData bd = new Locker(ctx).loadBackups();
-        if (bd == null || bd.entries.isEmpty()) return false;
         File rf = new File(bc.workRoot, "r.bin");
         readAndDel(bc, rf);
         if (!bc.copy(SCRIPT, rf.getAbsolutePath())) return false;
         try {
-            RandomAccessFile raf = new RandomAccessFile(rf, "rw");
-            try {
-                long len = raf.length();
-                for (Object[] e : bd.entries) {
-                    int off = ((Integer) e[0]).intValue();
-                    byte[] dat = (byte[]) e[1];
-                    if (off < 0 || (long) off + dat.length > len) return false;
-                    raf.seek(off);
-                    raf.write(dat);
+            if (bd != null && !bd.entries.isEmpty()) {
+                RandomAccessFile raf = new RandomAccessFile(rf, "rw");
+                try {
+                    long len = raf.length();
+                    for (Object[] e : bd.entries) {
+                        int off = ((Integer) e[0]).intValue();
+                        byte[] dat = (byte[]) e[1];
+                        if (off < 0 || (long) off + dat.length > len) return false;
+                        raf.seek(off);
+                        raf.write(dat);
+                    }
+                } finally {
+                    raf.close();
                 }
-            } finally {
-                raf.close();
+                return bc.copy(rf.getAbsolutePath(), SCRIPT);
             }
-            boolean ok = bc.copy(rf.getAbsolutePath(), SCRIPT);
-            return ok;
+            if (NpkPatcher.unpatchFile(rf)) {
+                return bc.copy(rf.getAbsolutePath(), SCRIPT);
+            }
+            return false;
         } catch (Throwable t) {
             return false;
         } finally {

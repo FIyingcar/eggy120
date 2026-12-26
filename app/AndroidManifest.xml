@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="__PACKAGE__"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
 
@@ -14,6 +14,12 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <!-- Android 11+ 包可见性：不加 queries 时 getLaunchIntentForPackage 会返回 null（启动游戏按钮没反应的原因） -->
+    <queries>
+        <package android:name="com.netease.party" />
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -28,7 +34,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="蛋仔派对 120 帧自动补丁（LSPosed / Shizuku 双通道）" />
+            android:value="egg120：蛋仔派对 120 帧自动补丁（LSPosed / Shizuku 双通道）" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
@@ -44,6 +50,14 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- 只读补丁开关（供游戏进程里的 LSPosed 通道查询；不接受任何写操作） -->
+        <provider
+            android:name="com.whale.eggy120.EggProvider"
+            android:authorities="__PACKAGE__.s"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true" />
 
         <activity
             android:name="com.whale.eggy120.MainActivity"

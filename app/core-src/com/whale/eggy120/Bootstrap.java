@@ -47,6 +47,22 @@ public final class Bootstrap {
         return Activation.deploy(c);
     }
 
+    public static void setEnabled(Context c, boolean en) {
+        GuardEngine.setEnabled(c, en);
+    }
+
+    public static boolean isEnabled(Context c) {
+        return GuardEngine.isEnabled(c);
+    }
+
+    public static long seenAt(Context c) {
+        return GuardEngine.seenAt(c);
+    }
+
+    public static void cleanLegacy(Context c) {
+        GuardEngine.cleanLegacy(c);
+    }
+
     public static void clearAll(Context c) {
         try {
             new Locker(c).clearAll();

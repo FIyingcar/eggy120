@@ -176,6 +176,23 @@ final class CoreBridge {
         return r instanceof String ? (String) r : "ERR";
     }
 
+    static void setEnabled(Context ctx, boolean en) {
+        call(ctx, "setEnabled", new Class[]{Context.class, boolean.class}, ctx, en);
+    }
+
+    static boolean isEnabled(Context ctx) {
+        return Boolean.TRUE.equals(call(ctx, "isEnabled", new Class[]{Context.class}, ctx));
+    }
+
+    static long seenAt(Context ctx) {
+        Object r = call(ctx, "seenAt", new Class[]{Context.class}, ctx);
+        return r instanceof Long ? ((Long) r) : 0L;
+    }
+
+    static void cleanLegacy(Context ctx) {
+        call(ctx, "cleanLegacy", new Class[]{Context.class}, ctx);
+    }
+
     static void clearAll(Context ctx) {
         call(ctx, "clearAll", new Class[]{Context.class}, ctx);
     }

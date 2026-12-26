@@ -40,11 +40,12 @@ public final class MainActivity extends Activity {
     private boolean night;
     private int cBg, cSurface, cSurface2, cLine, cText, cSub, cAccent, cAccentInk, cAccentSoft, cOk, cWarn, cErr;
 
-    private TextView tvShizuku, tvBackend, tvScript;
+    private TextView tvShizuku, tvLsposed, tvBackend, tvScript;
     private TextView tvNotify, tvBattery, tvA11y;
     private TextView btnPrimary;
     private boolean busy = false;
     private boolean autoRequested = false;
+    private long lspSeen = 0;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newCachedThreadPool();
@@ -60,6 +61,10 @@ public final class MainActivity extends Activity {
         if (DEV_PKG.equals(getPackageName())) {
             buildBlocked();
             return;
+        }
+        try {
+            LoopServer.start(this);
+        } catch (Throwable ignored) {
         }
         night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         applyPalette();
@@ -84,6 +89,14 @@ public final class MainActivity extends Activity {
 
         CoreBridge.startGuard(this);
         refresh();
+        exec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    CoreBridge.cleanLegacy(MainActivity.this);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -240,8 +253,8 @@ public final class MainActivity extends Activity {
         sv.addView(root, new ScrollView.LayoutParams(-1, -2));
 
         // 头部
-        root.addView(text("蛋仔120帧助手", 25, cText, true));
-        TextView sub = text("免 root · 通过 Shizuku 授权激活", 13, cSub, false);
+        root.addView(text("egg120", 25, cText, true));
+        TextView sub = text("免 root · Shizuku / LSPosed 双通道 · 脚本补丁开关", 13, cSub, false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
         slp.topMargin = dp(4);
         sub.setLayoutParams(slp);
@@ -257,6 +270,16 @@ public final class MainActivity extends Activity {
             @Override public void onClick(View v) { onShizukuRow(); }
         });
         st.addView(rShizuku);
+        st.addView(divider());
+
+        tvLsposed = text("", 13, cSub, false);
+        LinearLayout rLsposed = makeRow("LSPosed 通道", tvLsposed);
+        rLsposed.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Toast.makeText(MainActivity.this, "LSPosed 通道需在 LSPosed 管理器里启用模块并勾选蛋仔派对；它与 Shizuku 通道共用「开始补丁 / 停止补丁」这个开关。", Toast.LENGTH_LONG).show();
+            }
+        });
+        st.addView(rLsposed);
         st.addView(divider());
 
         tvBackend = text("", 13, cSub, false);
@@ -280,7 +303,7 @@ public final class MainActivity extends Activity {
         });
         root.addView(btnPrimary);
 
-        TextView hint = text("首次点击会弹出 Shizuku 授权请求，允许后自动启动后台并检查游戏脚本。", 12, cSub, false);
+        TextView hint = text("首次点击会弹出 Shizuku 授权请求，允许后自动启动后台；然后点「开始补丁」开启守护，点「停止补丁」立刻还原原版并停止守护。", 12, cSub, false);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
         hlp.topMargin = dp(8);
         hlp.leftMargin = dp(4);
@@ -294,8 +317,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams rlp1 = new LinearLayout.LayoutParams(-1, -2);
         rlp1.topMargin = dp(16);
         row1.setLayoutParams(rlp1);
-        TextView bPatch = secondaryBtn("立即检查补丁");
-        TextView bRestore = secondaryBtn("还原原版");
+        TextView bPatch = secondaryBtn("开始补丁");
+        bPatch.setBackground(round(cAccentSoft, 14, 0));
+        bPatch.setTextColor(cAccent);
+        TextView bRestore = secondaryBtn("停止补丁");
         LinearLayout.LayoutParams h1 = new LinearLayout.LayoutParams(0, -2, 1);
         h1.rightMargin = dp(5);
         LinearLayout.LayoutParams h2 = new LinearLayout.LayoutParams(0, -2, 1);
@@ -318,10 +343,10 @@ public final class MainActivity extends Activity {
         root.addView(row2);
 
         bPatch.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doTick(); }
+            @Override public void onClick(View v) { doStart(); }
         });
         bRestore.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doRestore(); }
+            @Override public void onClick(View v) { doStop(); }
         });
         bGame.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchGame(); }
@@ -351,7 +376,7 @@ public final class MainActivity extends Activity {
         perm.addView(divider());
 
         tvA11y = text("", 13, cSub, false);
-        LinearLayout rA11y = makeRow("无障碍服务（开机自启）", tvA11y);
+        LinearLayout rA11y = makeRow("无障碍服务（egg120自启动）", tvA11y);
         rA11y.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openA11ySettings(); }
         });
@@ -406,17 +431,52 @@ public final class MainActivity extends Activity {
         updatePermStatus();
         exec.execute(new Runnable() {
             @Override public void run() {
-                final String st;
+                String st = null;
+                long seen = 0;
                 try {
                     st = CoreBridge.status(MainActivity.this);
-                } catch (Throwable t) {
-                    return;
+                } catch (Throwable ignored) {
                 }
+                try {
+                    seen = CoreBridge.seenAt(MainActivity.this);
+                } catch (Throwable ignored) {
+                }
+                final String fst = st;
+                final long fseen = seen;
                 main.post(new Runnable() {
-                    @Override public void run() { applyScriptStatus(st); }
+                    @Override public void run() {
+                        lspSeen = fseen;
+                        if (fst != null) applyScriptStatus(fst);
+                        applyLsposed();
+                    }
                 });
             }
         });
+    }
+
+    /**
+     * LSPosed 通道状态：游戏启动时若模块启用且作用域含蛋仔，游戏进程里的 LSPosed 通道会来问一次补丁开关，
+     * 这里记录的「最近触发」就是它来过的最直接证据（lspctl 只允许 ADB root shell 调用，Shizuku 里跑会 AUTH_DENIED）。
+     */
+    private void applyLsposed() {
+        if (tvLsposed == null) return;
+        long now = System.currentTimeMillis();
+        if (lspSeen > 0 && now >= lspSeen && now - lspSeen < 30L * 24 * 3600 * 1000) {
+            setState(tvLsposed, "已启用 · 最近触发 " + ago(lspSeen), cOk);
+        } else {
+            setState(tvLsposed, "未检测到（启动一次游戏后显示）", cSub);
+        }
+    }
+
+    private static String ago(long t) {
+        long d = System.currentTimeMillis() - t;
+        if (d < 0) d = 0;
+        long min = d / 60000L;
+        if (min < 1) return "刚刚";
+        if (min < 60) return min + " 分钟前";
+        long h = min / 60;
+        if (h < 24) return h + " 小时前";
+        return (h / 24) + " 天前";
     }
 
     private void updateShizukuStatus() {
@@ -452,15 +512,41 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isA11yOn() {
+        String pkg = getPackageName();
+        String full = EggyA11yService.class.getName();
         try {
             String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if (s == null) return false;
-            String pkg = getPackageName();
-            String full = EggyA11yService.class.getName();
-            return s.contains(pkg + "/" + full) || s.contains(pkg + "/." + full.substring(pkg.length() + 1));
-        } catch (Throwable t) {
-            return false;
+            if (s != null) {
+                for (String e : s.split(":")) {
+                    e = e.trim();
+                    int sl = e.indexOf('/');
+                    if (sl <= 0) continue;
+                    String p = e.substring(0, sl);
+                    String c = e.substring(sl + 1);
+                    if (!pkg.equals(p)) continue;
+                    if (c.startsWith(".")) c = pkg + c;
+                    if (c.equals(full) || c.endsWith("." + EggyA11yService.class.getSimpleName())) return true;
+                }
+            }
+        } catch (Throwable ignored) {
         }
+        try {
+            android.view.accessibility.AccessibilityManager am =
+                    (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+            if (am != null) {
+                java.util.List<android.accessibilityservice.AccessibilityServiceInfo> list =
+                        am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                if (list != null) {
+                    for (android.accessibilityservice.AccessibilityServiceInfo i : list) {
+                        if (i == null || i.getResolveInfo() == null || i.getResolveInfo().serviceInfo == null) continue;
+                        android.content.pm.ServiceInfo si = i.getResolveInfo().serviceInfo;
+                        if (pkg.equals(si.packageName) && full.equals(si.name)) return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private void applyScriptStatus(String st) {
@@ -471,7 +557,9 @@ public final class MainActivity extends Activity {
             return;
         }
         setState(tvBackend, "运行中", cOk);
-        if ("PATCHED".equals(st)) {
+        if ("STOPPED".equals(st)) {
+            setState(tvScript, "已停止 · 原版", cSub);
+        } else if ("PATCHED".equals(st)) {
             setState(tvScript, "已打补丁", cOk);
         } else if ("UNPATCHED".equals(st)) {
             setState(tvScript, "未打补丁", cWarn);
@@ -576,22 +664,29 @@ public final class MainActivity extends Activity {
             @Override public void run() {
                 String r = "ERR";
                 String t = "";
+                boolean en = false;
                 try {
                     r = CoreBridge.deploy(MainActivity.this);
                     if ("OK".equals(r)) {
-                        CoreBridge.startGuard(MainActivity.this);
-                        CoreBridge.wake();
-                        t = CoreBridge.tick(MainActivity.this);
+                        CoreBridge.cleanLegacy(MainActivity.this);
+                        en = CoreBridge.isEnabled(MainActivity.this);
+                        if (en) {
+                            CoreBridge.startGuard(MainActivity.this);
+                            CoreBridge.wake();
+                            t = CoreBridge.tick(MainActivity.this);
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
                 final String fr = r, ft = t;
+                final boolean fen = en;
                 main.post(new Runnable() {
                     @Override public void run() {
                         setBusy(false, null);
                         String msg;
                         if ("OK".equals(fr)) {
-                            msg = (ft != null && ft.length() > 0) ? describe(ft) : "后台已启动";
+                            if (fen) msg = (ft != null && ft.length() > 0) ? describe(ft) : "后台已启动";
+                            else msg = "后台已启动；点「开始补丁」开启守护";
                             askBattery(false);
                         } else {
                             msg = "启动失败：" + describe(fr);
@@ -604,21 +699,32 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void doTick() {
+    /** 开始补丁：打开补丁开关 → 常驻前台服务 + 守卫线程 → 立刻执行一次补丁 */
+    private void doStart() {
         if (busy) return;
-        setBusy(true, "正在检查…");
+        setBusy(true, "正在开启…");
+        try {
+            Intent si = new Intent(this, GuardService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+            else startService(si);
+        } catch (Throwable ignored) {
+        }
         exec.execute(new Runnable() {
             @Override public void run() {
-                String r = "ERR";
+                String r;
                 try {
+                    CoreBridge.setEnabled(MainActivity.this, true);
+                    CoreBridge.startGuard(MainActivity.this);
+                    CoreBridge.wake();
                     r = CoreBridge.tick(MainActivity.this);
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    r = "ERR";
                 }
                 final String fr = r;
                 main.post(new Runnable() {
                     @Override public void run() {
                         setBusy(false, null);
-                        Toast.makeText(MainActivity.this, describe(fr), Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, "补丁已开启：" + describe(fr), Toast.LENGTH_LONG).show();
                         refresh();
                     }
                 });
@@ -626,21 +732,31 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void doRestore() {
+    /** 停止补丁：关开关 → 守卫线程退出 → 立刻还原原版 */
+    private void doStop() {
         if (busy) return;
-        setBusy(true, "正在还原…");
+        setBusy(true, "正在停止…");
         exec.execute(new Runnable() {
             @Override public void run() {
-                String r = "ERR";
+                String r;
                 try {
+                    CoreBridge.setEnabled(MainActivity.this, false);
+                    CoreBridge.wake();
                     r = CoreBridge.forceRestore(MainActivity.this);
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    r = "ERR";
                 }
                 final String fr = r;
                 main.post(new Runnable() {
                     @Override public void run() {
+                        try {
+                            stopService(new Intent(MainActivity.this, GuardService.class));
+                        } catch (Throwable ignored) {
+                        }
                         setBusy(false, null);
-                        Toast.makeText(MainActivity.this, "OK".equals(fr) ? "已还原为原版" : describe(fr), Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this,
+                                "OK".equals(fr) ? "已停止并还原原版" : ("已关闭开关；" + describe(fr)),
+                                Toast.LENGTH_LONG).show();
                         refresh();
                     }
                 });
@@ -666,13 +782,14 @@ public final class MainActivity extends Activity {
         try {
             Intent i = getPackageManager().getLaunchIntentForPackage("com.netease.party");
             if (i == null) {
-                Toast.makeText(this, "未安装游戏", Toast.LENGTH_SHORT).show();
-                return;
+                i = new Intent(Intent.ACTION_MAIN);
+                i.addCategory(Intent.CATEGORY_LAUNCHER);
+                i.setClassName("com.netease.party", "com.netease.party.unisdk.switchlaunchicon.alias_default");
             }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Throwable t) {
-            Toast.makeText(this, "启动失败", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "启动失败：" + t.getClass().getSimpleName(), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -750,6 +867,7 @@ public final class MainActivity extends Activity {
         if ("OK_CACHED".equals(r)) return "已是最新补丁";
         if ("RESTORED".equals(r)) return "已还原为原版";
         if ("RESTORE_FAIL".equals(r)) return "还原失败：缺少原版备份";
+        if ("STOPPED".equals(r)) return "补丁开关已关闭";
         if ("UPDATING".equals(r)) return "游戏正在更新，稍后自动处理";
         if ("UPDATING_RESTORED".equals(r)) return "游戏更新中，已临时还原原版";
         if ("UPDATING_NO_BACKUP".equals(r)) return "游戏更新中，但缺少原版备份";

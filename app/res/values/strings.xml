@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">蛋仔120帧助手</string>
-    <string name="svc_label">系统脚本护航服务</string>
-    <string name="svc_desc">用于开机后自动恢复后台护航，并在进入游戏时触发本地脚本检查（不读取屏幕内容）。</string>
+    <string name="app_name">egg120</string>
+    <string name="svc_label">egg120自启动</string>
+    <string name="svc_desc">egg120 自启动：开机后自动恢复后台守护，并在进入游戏时触发本地脚本检查（不读取屏幕内容）。</string>
 </resources>
