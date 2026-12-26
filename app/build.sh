@@ -12,7 +12,6 @@ SHIZUKU_JAR="${SHIZUKU_JAR:-../../.build-tools/shizuku-13.1.5.jar}"
 KS="${KEYSTORE:-$(cd .. && pwd)/module/eggy120.jks}"
 KSPASS="${KEYSTORE_PASS:-eggy120}"
 DEV_PKG="com.whale.eggy120.helper"
-CORE_KEY="a76f91308eae8679bf4c4888da98203e"
 PKG=""
 JPKG=""
 VER_NAME="1.2"
@@ -32,6 +31,10 @@ done
 if [ -z "$AJ" ] || [ ! -f "$AJ" ]; then echo "need ANDROID_JAR (android.jar)"; exit 2; fi
 if [ ! -f "$R8JAR" ]; then echo "need R8_JAR ($R8JAR)"; exit 2; fi
 if [ ! -f "$SHIZUKU_JAR" ]; then echo "need SHIZUKU_JAR ($SHIZUKU_JAR)"; exit 2; fi
+if [ ! -f "$KS" ]; then echo "need KEYSTORE ($KS)"; exit 2; fi
+# 签名证书 SHA-256 指纹（防重打包校验用，也参与 core.dex 密钥派生）
+CERT_SHA256=$("$JDK/keytool" -list -v -keystore "$KS" -storepass "$KSPASS" -alias eggy120 2>/dev/null | tr -d '\r' | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr 'A-F' 'a-f')
+if [ ${#CERT_SHA256} -ne 64 ]; then echo "cert sha256 fail: [$CERT_SHA256]"; exit 2; fi
 
 gen_pkg() {
   "D:/python/python.exe" - <<'PY'
@@ -101,6 +104,26 @@ for dp, dn, fns in os.walk("xposed-src"):
             open(os.path.join("build/gen/xp", fn), "w", encoding="utf-8").write(s)
 PY
 
+# 1c) 每次构建随机 16 字节 core.dex 密钥：K1^K2^K3^证书指纹前16字节 = 真实密钥，填进 CoreBridge 占位符
+"D:/python/python.exe" - "$CERT_SHA256" <<'PY'
+import sys, os
+cert = sys.argv[1].strip().lower()
+cb = bytes.fromhex(cert)[:16]
+key = os.urandom(16)
+a = os.urandom(16)
+b = os.urandom(16)
+c = bytes(x ^ y ^ z ^ w for x, y, z, w in zip(key, a, b, cb))
+p = "build/gen/src/CoreBridge.java"
+s = open(p, encoding="utf-8").read()
+for k, v in (("__K1__", a.hex()), ("__K2__", b.hex()), ("__K3__", c.hex()), ("__CERT_SHA256__", cert)):
+    if k not in s:
+        raise SystemExit("placeholder missing: " + k)
+    s = s.replace(k, v)
+open(p, "w", encoding="utf-8").write(s)
+open("build/core.key", "w").write(key.hex())
+print("core key rotated")
+PY
+
 # 2) 编译（Xposed stubs + app+core+xp + backend）
 "$JDK/javac" -encoding UTF-8 --release 8 -nowarn -d build/stub-classes $(find ../module/stubs -name "*.java")
 "$JDK/javac" -encoding UTF-8 --release 8 -nowarn -cp "$AJ;$SHIZUKU_JAR;build/stub-classes" -d build/classes $(find build/gen/src build/gen/xp -name "*.java")
@@ -144,8 +167,9 @@ sed "s/com\\.whale\\.eggy120/$JPKG/g" primary.pro > build/primary.pro
 "$JDK/java" -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 30 --lib "$AJ" \
   --classpath build/core.jar --classpath build/stub-classes --pg-conf build/primary.pro --output build/r8-primary build/primary.jar "$SHIZUKU_JAR"
 
-# 5) core.dex 加密进 assets/d.dat
+# 5) core.dex 加密进 assets/d.dat（密钥 = 本次构建随机 key）
 "$JDK/javac" -encoding UTF-8 -d build/tool ../tools/CryptTool.java
+CORE_KEY=$(cat build/core.key)
 "$JDK/java" -cp build/tool CryptTool enc "$CORE_KEY" build/r8-core/classes.dex build/assets/d.dat
 
 # 6) 后端 -> R8 -> assets/b.jar

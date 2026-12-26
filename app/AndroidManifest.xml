@@ -51,14 +51,6 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
-        <!-- 只读补丁开关（供游戏进程里的 LSPosed 通道查询；不接受任何写操作） -->
-        <provider
-            android:name="com.whale.eggy120.EggProvider"
-            android:authorities="__PACKAGE__.s"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true" />
-
         <activity
             android:name="com.whale.eggy120.MainActivity"
             android:exported="true"

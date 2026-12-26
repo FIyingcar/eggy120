@@ -1,8 +1,6 @@
 package com.whale.eggy120.xp;
 
 import android.content.Context;
-import android.net.Uri;
-import android.os.Bundle;
 
 import java.io.File;
 import java.io.RandomAccessFile;
@@ -16,7 +14,7 @@ import de.robv.android.xposed.XposedHelpers;
  *
  *  1) 不在游戏目录写任何文件（旧版的 .eggy120_orig / .eggy120_cache / .eggy120_tmp 一并删掉）；
  *     备份不落盘，需要还原时用 unpatch（反向还原回官方原版字节）就地改回。
- *  2) 开关：通过 App 的只读 ContentProvider 问「补丁开关开了没」（App 里点「开始补丁 / 停止补丁」控制）。
+ *  2) 开关：连本机回环端口 127.0.0.1:47321 问 App「补丁开关开了没」（App 里点「开始补丁 / 停止补丁」控制）。
  *  3) 任何操作前先读游戏日志 NeoX/log.txt 判断更新流程：
  *     - 更新中：若脚本是补丁版先 unpatch 还原，等更新结束 +5 秒再注入；
  *     - 不在更新：开关开着就补丁，关着则确保是原版（是补丁版就还原）后退出。
@@ -26,9 +24,6 @@ import de.robv.android.xposed.XposedHelpers;
 public final class LsposedHook {
 
     private static final String PKG = "com.netease.party";
-    /** 构建时由 build.sh 替换成随机发布包名（用来查 App 的开关 provider） */
-    private static final String APP = "__APP_PKG__";
-    private static final String PROVIDER_AUTH = APP + ".s";
     /** 与 App 侧 LoopServer 约定的本机回环端口 */
     private static final int TCP_PORT = 47321;
 
@@ -219,20 +214,16 @@ public final class LsposedHook {
 
     /**
      * 问 App 补丁开关是否打开：1=开 0=关 -1=未知。
-     * 两条路都试：①本机回环 socket 127.0.0.1:47321（主路，不受包可见性限制，还能顺手让 App 记下「最近触发」）；
-     * ②跨应用 ContentProvider（备路，游戏进程里通常被包可见性拦成 Unknown authority）。
+     * 走本机回环 socket 127.0.0.1:47321（不受包可见性限制，还能顺手让 App 记下「最近触发」）。
      * 网络调用必须在子线程跑（主线程直接连 127.0.0.1 会触发 NetworkOnMainThreadException），主线程最多等 700ms。
      */
     private static int queryState(Context ctx) {
-        final Context app = ctx;
         final int[] box = new int[]{-1};
         try {
             Thread t = new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    int v = queryViaSocket();
-                    if (v < 0) v = queryViaProvider(app);
-                    box[0] = v;
+                    box[0] = queryViaSocket();
                 }
             }, "e120q");
             t.setDaemon(true);
@@ -272,17 +263,6 @@ public final class LsposedHook {
                 s.close();
             } catch (Throwable ignored) {
             }
-        }
-        return -1;
-    }
-
-    private static int queryViaProvider(Context ctx) {
-        try {
-            Bundle b = ctx.getContentResolver().call(Uri.parse("content://" + PROVIDER_AUTH), "q", null, null);
-            XposedBridge.log("e120dbg query -> " + b);
-            if (b != null && b.containsKey("e")) return b.getInt("e", 0) == 1 ? 1 : 0;
-        } catch (Throwable t) {
-            XposedBridge.log("e120dbg query err: " + t);
         }
         return -1;
     }

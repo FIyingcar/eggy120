@@ -109,31 +109,30 @@
   分角色密钥 `SHA-256(K || role || salt)`；salt 存 `.s`。
 - 清「清理备份数据」只删私有备份/工作副本，不影响正在运行的后端。
 - 敏感字面量（补丁锚点、路径、密钥、socket、token）不放在主 dex；`core.dex` 明文不出现在 APK 中。
+  例外：LSPosed 通道的 `xp` 包副本（补丁引擎 + 包名/路径）必须在主 dex（游戏进程只加载主 dex），这是双通道的固定代价。
 
-### 加固（1 层真壳 + 9 项）
+### 加固（真壳 + 混淆 + 反重打包 + 反调试）
 
-1. 构建期随机包名 + 随机 Java 命名空间（源码仓库里的 `com.whale.eggy120` 不进成品）。
-2. R8 全量瘦身 + 重打包混淆（类/方法/字段名压成 `a/b/c`；core dex 的混淆类放在独立包 `q.*` 避免与主 dex 撞名）。
-3. 字符串 / 路径 / 协议常量在 `core.dex` 内（加密），主 dex 仅留壳、组件与 Shizuku API 适配层。
-4. **真 DEX 加密壳**：`core.dex` 用 AES-128-GCM 加密成 `assets/d.dat`；主 dex 的 `CoreBridge` 启动时解密到
-   `code_cache`（只读、随机文件名）用 `DexClassLoader` 加载，反射调用 `Bootstrap` 的保持名方法；
-   密钥分两段异或藏在壳里（R8 后不直接出现明文 key）。
-5. R8 删行号/调试信息；异常统一吞掉不落敏感日志。
-6. 资源/资产名短化（`d.dat`、`b.jar`）——不保留语义文件名。
-7. 无害诱饵：随机的 2KB 噪声文件、空壳随机数据占位（无任何破坏性“提示词”内容）。
-8. 数据层：私有目录随机 5 文件 + AES-GCM + 分片密钥（见上）。
-9. 通信：监听 `127.0.0.1` 随机端口、256-bit token 常数时间比较、白名单命令与路径前缀、组件不导出
-   （除 Launcher Activity 与系统绑定的无障碍服务）、不开放通用 shell。
-10. 运行卫生：release 不打印敏感日志；后端进程用随机 nice-name；临时 work 副本用完即删。
+1. 构建期随机包名 + 随机 Java 命名空间（源码仓库里的 `com.whale.eggy120` 不进成品）；每次构建随机 16 字节 core 密钥。
+2. R8 全量瘦身 + 重打包混淆（类/方法/字段名压成 `a/b/c`；core dex 的混淆类放在独立包 `q.*` 避免与主 dex 撞名）；源文件名已抹成 `SourceFile`。
+3. 字符串 / 路径 / 协议常量在 `core.dex` 内（加密），主 dex 仅留壳、组件与 Shizuku API 适配层（+ LSPosed xp 包副本）。
+4. **真 DEX 加密壳（内存加载）**：`core.dex` 用 AES-128-GCM 加密成 `assets/d.dat`；密钥 = `K1^K2^K3^签名证书SHA-256前16字节`
+   （K1/K2/K3 每次构建随机生成、构建脚本注入；签名指纹也参与派生）。主 dex 的 `CoreBridge` 启动时校验签名 + 反调试，
+   通过后解密并在 **`InMemoryDexClassLoader` 内存里加载**（不写 `code_cache`，无磁盘明文），失败才回退旧的临时文件 `DexClassLoader`。
+5. **防二次打包**：运行时取自身签名证书 SHA-256 与构建期注入的期望值比对，不一致就不加载 core（功能静默失效）。
+6. **轻量反调试/反注入**：读 `/proc/self/status` 的 `TracerPid`，扫 `/proc/self/maps` 里的 `frida`/`gadget`/`linjector`/`substrate`/`xposedbridge`，命中就不加载 core。
+7. R8 会保留行号（用于栈回溯），但源文件名已隐藏；异常统一吞掉不落敏感日志（`CoreBridge` 已去掉调试 tag 日志）。
+8. 资源/资产名短化（`d.dat`、`b.jar`）——不保留语义文件名；导出组件只留 Launcher Activity 与系统绑定的无障碍服务（原 `EggProvider` 已删）。
+9. 数据层：私有目录随机 5 文件 + AES-256-GCM + 分片密钥（见上）；通信：后端 `127.0.0.1` 随机端口、256-bit token 常数时间比较、白名单命令与路径前缀。
+10. 运行卫生：release 不打印敏感日志；后端进程用随机 nice-name；临时 work 副本用完即删；LSPosed 通道无痕（不写 `.eggy120_*`）。
 
-> 说明：壳与混淆只对抗静态特征/顺手机器分析，不防动态调试或 root 级提取；没有写任何破坏分析方环境的提示词。
+> 说明：以上对抗静态特征/顺手分析/重打包与常规调试器；root 级内存 dump 仍可提取，没有写任何破坏分析方环境的提示词。
 
 ### 权限
 
 `INTERNET`（本机回环：回环查询端口与后端随机端口）、`POST_NOTIFICATIONS`（状态通知）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE(_SPECIAL_USE)`、
 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`、`WRITE_SECURE_SETTINGS`（经 Shizuku 给自己授）、
 `moe.shizuku.manager.permission.API_V23`（Shizuku 客户端标识）。
-另导出一个只读 `EggProvider`（`authorities=<pkg>.s`，仅 `call("q")` 返回开关，不接受任何写操作），作 LSPosed 通道查询开关的备路。
 无障碍服务 label「egg120自启动」，只在 `com.netease.party` 窗口出现时触发检查，不读取屏幕内容。
 
 ### 构建
@@ -166,9 +165,9 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU
   需要还原时用 `NpkPatcher.unpatchFile` 反向还原回官方原版字节。
 - **开关与「最近触发」**：App 进程里 `LoopServer` 监听 `127.0.0.1:47321`（`GuardService.onCreate` 与 `MainActivity.onCreate` 各启动一次，幂等）。
   游戏进程里的模块连回环问 `q` → 回 `e=1`/`e=0`；App 同时把 `ls=时间戳` 写进 `.s`（3 秒节流），主界面
-  「LSPosed 通道 · 最近触发 xx」就读它。回环主路走 socket 是因为跨应用 `ContentProvider`（`EggProvider`）在游戏进程里
-  被 Android 11+ 包可见性拦成 `Unknown authority`，只能当备路。查询在子线程做（主线程直连 127.0.0.1 会
-  `NetworkOnMainThreadException`），主线程最多等 700ms。
+  「LSPosed 通道 · 最近触发 xx」就读它。走回环 socket 是因为跨应用 `ContentProvider` 在游戏进程里会被
+  Android 11+ 包可见性拦成 `Unknown authority`（原 `EggProvider` 已删，少一个导出组件）。查询在子线程做
+  （主线程直连 127.0.0.1 会 `NetworkOnMainThreadException`），主线程最多等 700ms。
 - **开关三态**：1=开、0=关、-1=未知（App 没跑/端口不通）。未知时模块什么都不动（不补也不还原）；明确 0 才还原、明确 1 才补。
 - 流程：`en=1` → 更新中？先还原、等更新结束 +5 秒再打；不在更新 → 同步 `apply`（dry 看 changed，已补过零改动）→ 起 20 秒守卫
   （每轮查开关；`en=0` 退出；文件戳变了等 1.2 秒稳定后重打；4 点全丢停手）。`en=0` 时启动若发现是补丁版也顺手还原。
@@ -192,7 +191,7 @@ ANDROID_JAR=/path/to/android-35/android.jar R8_JAR=/path/to/r8-9.6.3.jar SHIZUKU
 module/                     LSPosed 模块（Xposed 入口 + 共享补丁引擎 + 守卫）
 app/                        免 root 伴侣 App（同时是 LSPosed 模块）
   src/                      主 dex：MainActivity/服务/Receiver/CoreBridge(壳加载器)/XposedEntry(LSPosed 入口)
-                            EggProvider(只读开关 provider，备路)/LoopServer(回环开关与最近触发，主路)
+                            LoopServer(回环开关与最近触发，127.0.0.1:47321)
   core-src/                 加密 core.dex：补丁引擎、Locker、Guard、Activation(Shizuku 激活)、Kv(状态文件 .s)
   xposed-src/               LSPosed 通道的补丁逻辑（xp 包，随 primary dex 混淆；游戏进程内运行）
   backend/                  app_process 常驻后端（b.jar）

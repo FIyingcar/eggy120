@@ -4,7 +4,6 @@
 -keep class com.whale.eggy120.Notifier { *; }
 -keep class com.whale.eggy120.BootReceiver { *; }
 -keep class com.whale.eggy120.XposedEntry { *; }
--keep class com.whale.eggy120.EggProvider { *; }
 -keep class com.whale.eggy120.KeepReceiver { *; }
 -keep class com.whale.eggy120.GuardJobService { *; }
 -keep class rikka.shizuku.** { *; }
