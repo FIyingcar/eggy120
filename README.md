@@ -222,6 +222,7 @@ app/                        免 root 伴侣 App（同时是 LSPosed 模块）
   AndroidManifest.xml       package 占位 __PACKAGE__，构建期替换
   build.sh                  构建脚本（见上；默认 = 默认包名引导版，--random = 随机包名正式版）
 docs/framework.html         当前框架图（组件总览 / 时序 / 技术细节表，双击即可打开）
+docs/perf_reverse.md        蛋仔客户端内置性能/画质项逆向笔记（设置项、设备分档、RenderManager 优化清单）
 tools/CryptTool.java        core.dex 加解密工具（构建期）
 tools/build_bundle.sh       一次构建两个 APK 到 dist/（随机版 + 内嵌随机版/私钥的默认引导版）
 tools/.words.local          私有词表（gitignore）
