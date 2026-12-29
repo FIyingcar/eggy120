@@ -53,6 +53,35 @@ public final class MainActivity extends Activity {
     private boolean pendingInstall = false;
     private long lspSeen = 0;
 
+    // ---------------------------------------------------------------- 性能调优参数
+    private static final String[] TUNE_KEYS = {
+            "p.hdr", "p.msaa", "p.vsm", "p.sd", "p.sf", "p.tl", "p.tb",
+            "p.cm", "p.cs", "p.lu", "p.ls", "p.hr", "p.tr", "p.st"};
+    private static final String[] TUNE_LABELS = {
+            "HDR / 10-bit 渲染", "抗锯齿 MSAA", "VSM 软阴影", "阴影级联距离 %", "阴影淡出距离 %",
+            "贴图最小 LOD", "贴图流控预算", "模型剔除阈值 %", "特效剔除阈值 %",
+            "单位 LOD 距离 %", "骨骼 LOD 距离 %", "隐藏角色特效", "特效瞬态缓冲", "特效刷新距离 %"};
+    private static final String[] TUNE_DEF = {
+            "1", "-1", "1", "100", "100", "-1", "1",
+            "100", "100", "100", "100", "0", "1", "100"};
+    private static final String[][] TUNE_VALS = {
+            {"0", "1"},
+            {"-1", "0", "2", "4"},
+            {"0", "1"},
+            {"50", "75", "100", "125", "150"},
+            {"50", "75", "100", "125", "150"},
+            {"-1", "0", "1", "2", "3"},
+            {"0", "1"},
+            {"60", "80", "100", "120", "150"},
+            {"60", "80", "100", "120", "150"},
+            {"60", "80", "100", "120", "150"},
+            {"60", "80", "100", "120", "150"},
+            {"0", "1"},
+            {"0", "1"},
+            {"50", "75", "100", "125", "150"}};
+    private final TextView[] tvTune = new TextView[14];
+    private final String[] curTune = new String[14];
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private Shizuku.OnRequestPermissionResultListener permListener;
@@ -103,6 +132,7 @@ public final class MainActivity extends Activity {
 
         CoreBridge.startGuard(this);
         refresh();
+        loadTune();
         exec.execute(new Runnable() {
             @Override public void run() {
                 try {
@@ -176,6 +206,75 @@ public final class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         super.onPause();
+    }
+
+
+    // ---------------------------------------------------------------- 性能调优 UI
+
+    private String tuneShow(int i, String v) {
+        if (i == 0) return "1".equals(v) ? "已开 (10bit)" : "已关 (8bit)";
+        if (i == 1) return "-1".equals(v) ? "不接管" : (v + "x");
+        if (i == 2) return "1".equals(v) ? "开" : "关";
+        if (i == 5) return "-1".equals(v) ? "不接管" : ("LOD " + v);
+        if (i == 6) return "1".equals(v) ? "开" : "关 (跳过)";
+        if (i == 11) return "1".equals(v) ? "强制隐藏" : "默认";
+        if (i == 12) return "1".equals(v) ? "开" : "关";
+        return v + "%";
+    }
+
+    private void loadTune() {
+        exec.execute(new Runnable() {
+            @Override public void run() {
+                final String[] vals = new String[TUNE_KEYS.length];
+                for (int i = 0; i < TUNE_KEYS.length; i++) {
+                    try {
+                        vals[i] = CoreBridge.tuneGet(MainActivity.this, TUNE_KEYS[i], TUNE_DEF[i]);
+                    } catch (Throwable t) {
+                        vals[i] = TUNE_DEF[i];
+                    }
+                }
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        for (int i = 0; i < vals.length; i++) {
+                            curTune[i] = vals[i];
+                            if (tvTune[i] != null) tvTune[i].setText(tuneShow(i, vals[i]));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void cycleTune(final int i) {
+        String cur = curTune[i] == null ? TUNE_DEF[i] : curTune[i];
+        String[] vals = TUNE_VALS[i];
+        int k = 0;
+        for (int j = 0; j < vals.length; j++) if (vals[j].equals(cur)) { k = j; break; }
+        final String nv = vals[(k + 1) % vals.length];
+        curTune[i] = nv;
+        if (tvTune[i] != null) tvTune[i].setText(tuneShow(i, nv));
+        exec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    CoreBridge.tuneSet(MainActivity.this, TUNE_KEYS[i], nv);
+                } catch (Throwable ignored) {
+                }
+                String res = "";
+                try {
+                    if (CoreBridge.isEnabled(MainActivity.this)) res = CoreBridge.reapply(MainActivity.this);
+                } catch (Throwable ignored) {
+                }
+                final String fr = res;
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        String msg = TUNE_LABELS[i] + " → " + tuneShow(i, nv);
+                        if (fr != null && fr.length() > 0) msg += "（重打：" + describe(fr) + "）";
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                        refresh();
+                    }
+                });
+            }
+        });
     }
 
     // ---------------------------------------------------------------- 配色 / 基础组件
@@ -283,6 +382,8 @@ public final class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
         sv.setFillViewport(true);
+        sv.setVerticalScrollBarEnabled(true);
+        sv.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(26), dp(18), dp(34));
@@ -381,6 +482,27 @@ public final class MainActivity extends Activity {
         bClear.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { confirmClear(); }
         });
+
+        // 性能调优
+        LinearLayout tune = card();
+        tune.addView(text("性能调优", 13, cSub, true));
+        TextView tHint = text("点一项循环切换取值；已开启补丁时改动会自动重新应用一次", 12, cSub, false);
+        LinearLayout.LayoutParams thlp = new LinearLayout.LayoutParams(-1, -2);
+        thlp.topMargin = dp(4);
+        thlp.bottomMargin = dp(6);
+        tHint.setLayoutParams(thlp);
+        tune.addView(tHint);
+        for (int i = 0; i < TUNE_KEYS.length; i++) {
+            final int idx = i;
+            tvTune[i] = text("…", 13, cSub, false);
+            LinearLayout row = makeRow(TUNE_LABELS[i], tvTune[i]);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { cycleTune(idx); }
+            });
+            tune.addView(row);
+            if (i < TUNE_KEYS.length - 1) tune.addView(divider());
+        }
+        root.addView(tune);
 
         // 权限与保活
         LinearLayout perm = card();

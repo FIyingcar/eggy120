@@ -372,6 +372,21 @@ final class CoreBridge {
         return r instanceof Long ? ((Long) r) : 0L;
     }
 
+
+    static String tuneGet(Context ctx, String key, String def) {
+        Object r = call(ctx, "tuneGet", new Class[]{Context.class, String.class, String.class}, ctx, key, def);
+        return r instanceof String ? (String) r : def;
+    }
+
+    static void tuneSet(Context ctx, String key, String val) {
+        call(ctx, "tuneSet", new Class[]{Context.class, String.class, String.class}, ctx, key, val);
+    }
+
+    static String reapply(Context ctx) {
+        Object r = call(ctx, "reapply", new Class[]{Context.class}, ctx);
+        return r instanceof String ? (String) r : "ERR";
+    }
+
     static void setSeenAt(Context ctx, long ts) {
         call(ctx, "setSeenAt", new Class[]{Context.class, long.class}, ctx, ts);
     }

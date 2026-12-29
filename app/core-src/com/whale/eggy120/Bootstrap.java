@@ -67,6 +67,19 @@ public final class Bootstrap {
         GuardEngine.setSeenAt(c, ts);
     }
 
+
+    public static String tuneGet(Context c, String key, String def) {
+        return GuardEngine.tuneGet(c, key, def);
+    }
+
+    public static void tuneSet(Context c, String key, String val) {
+        GuardEngine.tuneSet(c, key, val);
+    }
+
+    public static String reapply(Context c) {
+        return GuardEngine.reapply(c);
+    }
+
     public static void cleanLegacy(Context c) {
         GuardEngine.cleanLegacy(c);
     }

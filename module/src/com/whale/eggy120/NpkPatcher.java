@@ -205,7 +205,34 @@ final class NpkPatcher {
             enc = encodeEntry(t, maxLen);
             if (enc != null) return enc;
         }
+        // 还装不下：把整棵 code object 树的行号表(lnotab)内容全部清 0（长度不变，只影响 traceback 行号）
+        byte[] z = zeroAllLnotabs(pyc);
+        if (z != null && z != pyc) {
+            enc = encodeEntry(z, maxLen);
+            if (enc != null) return enc;
+        }
         return null;
+    }
+
+    private static byte[] zeroAllLnotabs(byte[] pyc) {
+        Marshal.CodeObj root;
+        try {
+            root = Marshal.parse(pyc);
+        } catch (Exception e) {
+            return null;
+        }
+        List<Marshal.CodeObj> all = new ArrayList<>();
+        collect(root, all);
+        boolean any = false;
+        byte[] out = pyc.clone();
+        for (Marshal.CodeObj c : all) {
+            int st = c.lnotabDataStart, len = c.lnotabLen;
+            if (st < 0 || len <= 0 || st + len > out.length) continue;
+            for (int i = 0; i < len; i++) {
+                if (out[st + i] != 0) { out[st + i] = 0; any = true; }
+            }
+        }
+        return any ? out : pyc;
     }
 
     // ---------------------------------------------------------------- pyc patch helpers
@@ -327,6 +354,12 @@ final class NpkPatcher {
                 ok = false;
             } else {
                 r.foundPoints++; // P3/P8：_refresh_fps_set 早退点
+            }
+        }
+        if (ok) {
+            try {
+                applyTune(pyc, root, all, tune, r);
+            } catch (Throwable ignored) {
             }
         }
         return ok;
@@ -526,6 +559,234 @@ final class NpkPatcher {
             if (o instanceof Integer && ((Integer) o) == val) return i;
         }
         return -1;
+    }
+
+
+    // ---------------------------------------------------------------- 性能调优（Tune）
+
+    /** 用户可调的性能调优参数（保存在 App 的 .s 里，GuardEngine 读出来后塞进这里） */
+    static final class Tune {
+        int hdr = 1;           // HDR/10-bit：1 默认，0 强制 8-bit
+        int msaa = -1;         // MSAA：-1 不接管，0/2/4 强制采样数
+        int vsm = 1;           // VSM 软阴影：1 默认，0 关（小内存门槛)
+        int shadowDist = 100;  // 阴影级联距离倍率 %
+        int shadowFade = 100;  // 阴影淡出距离倍率 %
+        int texLod = -1;       // 最小 LOD：-1 不接管，0..3 强制
+        int texBudget = 1;     // 贴图流控预算：1 默认，0 跳过预算下井
+        int cullModel = 100;   // 模型剔除阈值倍率 %
+        int cullSfx = 100;     // 特效剔除阈值倍率 %
+        int lodUnit = 100;     // 单位 LOD 距离倍率 %
+        int lodSkel = 100;     // 骨骼 LOD 距离倍率 %
+        int hideRole = 0;      // 隐藏角色特效：0 默认，1 强制隐藏
+        int fxTransient = 1;     // 特效瞬态缓冲：1 默认，0 关
+        int sfxTick = 100;     // 不可见单位刷新距离倍率 %
+
+        String key() {
+            return hdr + "," + msaa + "," + vsm + "," + shadowDist + "," + shadowFade + "," + texLod
+                    + "," + texBudget + "," + cullModel + "," + cullSfx + "," + lodUnit + "," + lodSkel
+                    + "," + hideRole + "," + fxTransient + "," + sfxTick;
+        }
+    }
+
+    static volatile Tune tune = new Tune();
+
+    private static Marshal.CodeObj findFn(List<Marshal.CodeObj> all, String name) {
+        for (Marshal.CodeObj c : all) {
+            if (name.equals(s(c.name))) return c;
+        }
+        return null;
+    }
+
+    private static void writeIntAt(byte[] pyc, int off, int v) {
+        pyc[off] = 'i';
+        pyc[off + 1] = (byte) v;
+        pyc[off + 2] = (byte) (v >> 8);
+        pyc[off + 3] = (byte) (v >> 16);
+        pyc[off + 4] = (byte) (v >> 24);
+    }
+
+    private static void writeDoubleAt(byte[] pyc, int off, double v) {
+        pyc[off] = 'g';
+        long b = Double.doubleToLongBits(v);
+        for (int k = 0; k < 8; k++) pyc[off + 1 + k] = (byte) (b >> (8 * k));
+    }
+
+    /** 改 const 里第 idx 个 int 常量（要求它本来就是 int） */
+    private static boolean tuneInt(byte[] pyc, Marshal.CodeObj c, int idx, int v) {
+        if (c == null || c.constOffsets == null || idx < 0 || idx >= c.constOffsets.length) return false;
+        int o = c.constOffsets[idx];
+        if (o < 0 || o >= pyc.length || pyc[o] != 'i') return false;
+        writeIntAt(pyc, o, v);
+        return true;
+    }
+
+    private static boolean tuneDouble(byte[] pyc, Marshal.CodeObj c, int idx, double v) {
+        if (c == null || c.constOffsets == null || idx < 0 || idx >= c.constOffsets.length) return false;
+        int o = c.constOffsets[idx];
+        if (o < 0 || o >= pyc.length || pyc[o] != 'g') return false;
+        writeDoubleAt(pyc, o, v);
+        return true;
+    }
+
+    /** 按已知默认值 × pct% 绝对写入 tuple 常量里的数字（幂等，不依赖当前值） */
+    private static void tuneTupleScale(byte[] pyc, Marshal.CodeObj c, int idx, double pct,
+                                       double[] defNums) {
+        if (c == null || c.consts == null || idx < 0 || idx >= c.consts.size()) return;
+        Object o = c.consts.get(idx);
+        if (!(o instanceof Marshal.TupleObj)) return;
+        Marshal.TupleObj t = (Marshal.TupleObj) o;
+        if (t.itemOffsets == null) return;
+        for (int j = 0; j < t.items.size() && j < t.itemOffsets.length && j < defNums.length; j++) {
+            int off = t.itemOffsets[j];
+            if (off < 0 || off >= pyc.length) continue;
+            if (pyc[off] == 'g') {
+                double nv = r6(defNums[j] * pct / 100.0);
+                writeDoubleAt(pyc, off, nv);
+            } else if (pyc[off] == 'i') {
+                writeIntAt(pyc, off, (int) Math.round(defNums[j] * pct / 100.0));
+            }
+        }
+    }
+
+    private static double r6(double v) {
+        return Math.round(v * 1e6) / 1e6;
+    }
+
+    /**
+     * 把某函数的开头 3 字节从 orig 换成 repl（用于「强制 return 常量」覆盖）。
+     * 只有当前字节等于 orig 或 repl 时才动手，避免游戏版本变动后写坏别的指令。
+     */
+    private static boolean tuneHead(byte[] pyc, Marshal.CodeObj c, byte[] orig, byte[] repl) {
+        if (c == null || c.codeStart < 0 || c.codeStart + 3 > pyc.length) return false;
+        int p = c.codeStart;
+        boolean isOrig = pyc[p] == orig[0] && pyc[p + 1] == orig[1] && pyc[p + 2] == orig[2];
+        boolean isRepl = pyc[p] == repl[0] && pyc[p + 1] == repl[1] && pyc[p + 2] == repl[2];
+        if (!isOrig && !isRepl) return false;
+        System.arraycopy(repl, 0, pyc, p, 3);
+        return true;
+    }
+
+    /**
+     * 性能调优补丁：全部是常量值改写 / 函数开头 return 覆盖，幂等、可还原（再写回默认值即可）。
+     * 只动 RenderManager 里独立的 code object 常量与函数首 3 字节，不碰 120 帧的 4 个补丁点。
+     */
+    static void applyTune(byte[] pyc, Marshal.CodeObj root, List<Marshal.CodeObj> all, Tune t, Result r) {
+        if (root == null || all == null || t == null) return;
+        // 1) HDR 10-bit：apply_u5_hdr_config 里 RENDER_ENGINE_VERSION >= 20230712 才走 10bit
+        Marshal.CodeObj c = findFn(all, "apply_u5_hdr_config");
+        if (c != null) tuneInt(pyc, c, 1, t.hdr == 1 ? 20230712 : 99999999);
+
+        // 2) MSAA：get_msaa_num 开头覆盖成 return 常量（8e idx 00）
+        c = findFn(all, "get_msaa_num");
+        if (c != null) {
+            byte[] orig = {0x7a, 0x00, 0x00};
+            byte[] repl = {(byte) 0x8e, 0x01, 0x00};
+            if (t.msaa >= 0) {
+                if (tuneHead(pyc, c, orig, repl)) tuneInt(pyc, c, 1, t.msaa);
+            } else {
+                tuneHead(pyc, c, repl, orig);
+                tuneInt(pyc, c, 1, 0);
+            }
+        }
+
+        // 3) VSM 软阴影：is_global_vsm_enable 的内存门槛 3500
+        c = findFn(all, "is_global_vsm_enable");
+        if (c != null) tuneInt(pyc, c, 1, t.vsm == 1 ? 3500 : 99999999);
+
+        // 4/5) 阴影级联距离与淡出
+        c = findFn(all, "apply_u5_csm_config");
+        if (c != null) {
+            double sd = t.shadowDist / 100.0;
+            tuneDouble(pyc, c, 14, 8.0 * sd);
+            tuneDouble(pyc, c, 27, 25.0 * sd);
+            tuneDouble(pyc, c, 39, 80.0 * sd);
+            tuneDouble(pyc, c, 17, 200.0 * sd);
+            double sf = t.shadowFade / 100.0;
+            tuneDouble(pyc, c, 69, 10.0 * sf);
+            tuneDouble(pyc, c, 70, 20.0 * sf);
+        }
+
+        // 6) 最小 LOD：get_render_quality_min_lod 覆盖成 return 常量
+        c = findFn(all, "get_render_quality_min_lod");
+        if (c != null) {
+            byte[] orig = {(byte) 0xb2, 0x01, 0x00};
+            byte[] repl = {(byte) 0x8e, 0x01, 0x00};
+            if (t.texLod >= 0) {
+                if (tuneHead(pyc, c, orig, repl)) tuneInt(pyc, c, 1, t.texLod);
+            } else {
+                tuneHead(pyc, c, repl, orig);
+                tuneInt(pyc, c, 1, 0);
+            }
+        }
+
+        // 7) 贴图流控预算：_set_texture_budget 开头覆盖成 return None（8e 00 00）
+        c = findFn(all, "_set_texture_budget");
+        if (c != null) {
+            byte[] orig = {0x75, 0x00, 0x00};
+            byte[] repl = {(byte) 0x8e, 0x00, 0x00};
+            if (t.texBudget == 0) tuneHead(pyc, c, orig, repl);
+            else tuneHead(pyc, c, repl, orig);
+        }
+
+        // 8) 模型剔除四元组阈值
+        c = findFn(all, "get_model_culling_param");
+        if (c != null) {
+            tuneTupleScale(pyc, c, 12, t.cullModel, new double[]{0.003, 0.005, 30, 200});
+            tuneTupleScale(pyc, c, 13, t.cullModel, new double[]{0.009, 0.01, 30, 50});
+            tuneTupleScale(pyc, c, 14, t.cullModel, new double[]{0.0, 0.0, 30, 50});
+        }
+
+        // 9) 特效剔除参数
+        c = findFn(all, "get_sfx_culling_param");
+        if (c != null) {
+            tuneTupleScale(pyc, c, 7, t.cullSfx, new double[]{0.0, 50, 50});
+            tuneInt(pyc, c, 6, (int) Math.round(50.0 * t.cullSfx / 100.0));
+        }
+
+        // 10) 单位 LOD 距离 + 13) 不可见单位刷新距离
+        c = findFn(all, "_update_visual_unit_lod_dist");
+        if (c != null) {
+            int[] dist = {1, 2, 3, 8, 9, 10, 11, 12, 14, 15, 16, 17};
+            int[] defv = {100, 150, 300, 80, 120, 250, 500, 1000, 50, 200, 400, 60};
+            for (int k = 0; k < dist.length; k++) {
+                tuneInt(pyc, c, dist[k], (int) Math.round(defv[k] * t.lodUnit / 100.0));
+            }
+            tuneInt(pyc, c, 20, (int) Math.round(20.0 * t.sfxTick / 100.0));
+            tuneInt(pyc, c, 21, (int) Math.round(40.0 * t.sfxTick / 100.0));
+        }
+
+        // 11) 骨骼 LOD 距离
+        c = findFn(all, "_update_skeleton_distances");
+        if (c != null) {
+            int[] dist = {1, 5, 6, 7, 8, 9};
+            int[] defv = {100, 50, 25, 80, 20, 120};
+            for (int k = 0; k < dist.length; k++) {
+                tuneInt(pyc, c, dist[k], (int) Math.round(defv[k] * t.lodSkel / 100.0));
+            }
+        }
+
+        // 12) 隐藏角色特效：need_hide_role_sfx 开头覆盖成 return True（const[0] None -> True）
+        c = findFn(all, "need_hide_role_sfx");
+        if (c != null) {
+            byte[] orig = {0x7a, 0x00, 0x00};
+            byte[] repl = {(byte) 0x8e, 0x00, 0x00};
+            if (t.hideRole == 1) {
+                if (c.constOffsets != null && c.constOffsets.length > 0) pyc[c.constOffsets[0]] = 'T';
+                tuneHead(pyc, c, orig, repl);
+            } else {
+                if (c.constOffsets != null && c.constOffsets.length > 0) pyc[c.constOffsets[0]] = 'N';
+                tuneHead(pyc, c, repl, orig);
+            }
+        }
+
+        // 14) 特效瞬态缓冲：open_sfx_transient_buffer 开头覆盖成 return None
+        c = findFn(all, "open_sfx_transient_buffer");
+        if (c != null) {
+            byte[] orig = {0x75, 0x00, 0x00};
+            byte[] repl = {(byte) 0x8e, 0x00, 0x00};
+            if (t.fxTransient == 0) tuneHead(pyc, c, orig, repl);
+            else tuneHead(pyc, c, repl, orig);
+        }
     }
 
     // ---------------------------------------------------------------- main flow
@@ -898,6 +1159,10 @@ final class NpkPatcher {
                     && pyc[i + 5] == 0 && pyc[i + 6] == 0) {
                 pyc[i + 4] = (byte) 0x8e;
             }
+        }
+        try {
+            applyTune(pyc, root, all, new Tune(), new Result());
+        } catch (Throwable ignored) {
         }
         return true;
     }

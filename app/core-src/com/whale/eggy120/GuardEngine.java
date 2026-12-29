@@ -80,12 +80,71 @@ final class GuardEngine {
     }
 
     static boolean cacheHit(Context ctx, String stamp) {
-        return (CACHE_VER + " " + stamp).equals(cachedStamp(ctx));
+        return (CACHE_VER + " " + stamp + " " + tuneOf(ctx).key()).equals(cachedStamp(ctx));
     }
 
     private static void saveStamp(Context ctx, String stamp) {
         ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit()
-                .putString("s4", CACHE_VER + " " + stamp).commit();
+                .putString("s4", CACHE_VER + " " + stamp + " " + tuneOf(ctx).key()).commit();
+    }
+
+    // ------------------------------------------------ 性能调优参数（存 .s，前缀 p.）
+
+    private static int kvInt(Context ctx, String key, int def) {
+        try {
+            return Integer.parseInt(Kv.get(ctx, key, String.valueOf(def)).trim());
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    static NpkPatcher.Tune tuneOf(Context ctx) {
+        NpkPatcher.Tune t = new NpkPatcher.Tune();
+        t.hdr = kvInt(ctx, "p.hdr", t.hdr);
+        t.msaa = kvInt(ctx, "p.msaa", t.msaa);
+        t.vsm = kvInt(ctx, "p.vsm", t.vsm);
+        t.shadowDist = kvInt(ctx, "p.sd", t.shadowDist);
+        t.shadowFade = kvInt(ctx, "p.sf", t.shadowFade);
+        t.texLod = kvInt(ctx, "p.tl", t.texLod);
+        t.texBudget = kvInt(ctx, "p.tb", t.texBudget);
+        t.cullModel = kvInt(ctx, "p.cm", t.cullModel);
+        t.cullSfx = kvInt(ctx, "p.cs", t.cullSfx);
+        t.lodUnit = kvInt(ctx, "p.lu", t.lodUnit);
+        t.lodSkel = kvInt(ctx, "p.ls", t.lodSkel);
+        t.hideRole = kvInt(ctx, "p.hr", t.hideRole);
+        t.fxTransient = kvInt(ctx, "p.tr", t.fxTransient);
+        t.sfxTick = kvInt(ctx, "p.st", t.sfxTick);
+        return t;
+    }
+
+    static String tuneGet(Context ctx, String key, String def) {
+        return Kv.get(ctx, key, def);
+    }
+
+    static void tuneSet(Context ctx, String key, String val) {
+        Kv.put(ctx, key, val);
+    }
+
+    /**
+     * 参数改了之后重新打补丁：先用备份/反向还原回原版 → 清缓存戳 → 立刻按新参数重打一次。
+     * （unsing 备份里存的是原版条目，重打后备份仍是原版，不会把备份冲成“带调优的版本”）
+     */
+    static synchronized String reapply(Context ctx) {
+        ctx = ctx.getApplicationContext();
+        if (!isEnabled(ctx)) return "STOPPED";
+        try {
+            BackendClient bc = BackendClient.open(ctx);
+            if (bc == null || !bc.ping()) return "NO_BACKEND";
+            try {
+                restoreFromBackup(ctx, bc);
+            } catch (Throwable ignored) {
+            }
+            clearStamp(ctx);
+            NpkPatcher.tune = tuneOf(ctx);
+            return tick(ctx);
+        } catch (Throwable t) {
+            return "ERR:" + t.getClass().getSimpleName();
+        }
     }
 
     private static void clearStamp(Context ctx) {
@@ -180,6 +239,7 @@ final class GuardEngine {
         if (!bc.copy(SCRIPT, cur.getAbsolutePath())) return "COPY_FAIL";
         if (!cur.exists()) return "COPY_FAIL";
 
+        NpkPatcher.tune = tuneOf(ctx);
         NpkPatcher.Result r;
         try {
             r = NpkPatcher.patchFileSafe(cur);
@@ -270,6 +330,7 @@ final class GuardEngine {
                 }
                 return bc.copy(rf.getAbsolutePath(), SCRIPT);
             }
+            NpkPatcher.tune = new NpkPatcher.Tune();
             if (NpkPatcher.unpatchFile(rf)) {
                 return bc.copy(rf.getAbsolutePath(), SCRIPT);
             }

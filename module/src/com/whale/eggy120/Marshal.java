@@ -20,11 +20,15 @@ final class Marshal {
         int lnotabDataStart = -1;
         int lnotabLen = 0;
         int constsStart = -1, constsEnd = -1;
+        /** 每个 const 在 pyc 缓冲区里的起始偏移（指向类型字节） */
+        int[] constOffsets;
     }
 
     static final class TupleObj {
         final List<Object> items;
         final int start, end;
+        /** 每个元素的起始偏移（在 pyc 缓冲区里的绝对偏移），可能为 null */
+        int[] itemOffsets;
 
         TupleObj(List<Object> items, int start, int end) {
             this.items = items;
@@ -76,7 +80,9 @@ final class Marshal {
                 co.code = (byte[]) read();             // co.code
                 co.codeStart = p0 + 5;                 // 's' + 4字节长度 之后
                 int cstart = p;
-                co.consts = asList(read());            // co.consts
+                Object cobj = read();                  // co.consts
+                co.consts = asList(cobj);
+                if (cobj instanceof TupleObj) co.constOffsets = ((TupleObj) cobj).itemOffsets;
                 int cend = p;
                 if (depth == 1) {
                     co.constsStart = cstart;
@@ -134,8 +140,14 @@ final class Marshal {
             case '[': {
                 int n = i32();
                 List<Object> items = new ArrayList<>(n);
-                for (int i = 0; i < n; i++) items.add(read());
-                return new TupleObj(items, tpos, p);
+                int[] offs = new int[n];
+                for (int i = 0; i < n; i++) {
+                    offs[i] = p;
+                    items.add(read());
+                }
+                TupleObj to = new TupleObj(items, tpos, p);
+                to.itemOffsets = offs;
+                return to;
             }
             case '{': {
                 int n = i32();
