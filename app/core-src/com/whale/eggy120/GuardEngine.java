@@ -148,6 +148,13 @@ final class GuardEngine {
             try {
                 BackendClient bc = BackendClient.open(ctx);
                 if (bc == null || !bc.ping()) return "NO_BACKEND";
+                // 连点调优时多个 reapply 会排队：如果脚本已经按当前 .s 打好（缓存戳一致、文件未变），
+                // 直接跳过还原/重打，别让后面的排队请求再折腾一遍
+                try {
+                    long[] st = bc.stat(SCRIPT);
+                    if (st != null && cacheHit(ctx, stampOf(st))) return "OK_CACHED";
+                } catch (Throwable ignored) {
+                }
                 try {
                     restoreFromBackup(ctx, bc);
                 } catch (Throwable ignored) {

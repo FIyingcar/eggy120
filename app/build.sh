@@ -15,8 +15,8 @@ DEV_PKG="com.whale.eggy120.helper"
 PKG=""
 JPKG=""
 RANDOM_PKG=0
-VER_NAME="1.4.3"
-VER_CODE="8"
+VER_NAME="1.4.4"
+VER_CODE="9"
 
 while [ $# -gt 0 ]; do
   case "$1" in
