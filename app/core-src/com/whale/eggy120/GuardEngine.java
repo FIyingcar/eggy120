@@ -139,21 +139,25 @@ final class GuardEngine {
      * 参数改了之后重新打补丁：先用备份/反向还原回原版 → 清缓存戳 → 立刻按新参数重打一次。
      * （unsing 备份里存的是原版条目，重打后备份仍是原版，不会把备份冲成“带调优的版本”）
      */
-    static synchronized String reapply(Context ctx) {
-        ctx = ctx.getApplicationContext();
-        if (!isEnabled(ctx)) return "STOPPED";
-        try {
-            BackendClient bc = BackendClient.open(ctx);
-            if (bc == null || !bc.ping()) return "NO_BACKEND";
+    static String reapply(Context ctx) {
+        // 必须与 tick() 共用 LOCK：两者都会改 static NpkPatcher.tune 并重打脚本，
+        // 若各用各的锁并发跑，会把 tune 互相覆盖（打出来是默认调优，缓存戳却记成新参数）
+        synchronized (LOCK) {
+            ctx = ctx.getApplicationContext();
+            if (!isEnabled(ctx)) return "STOPPED";
             try {
-                restoreFromBackup(ctx, bc);
-            } catch (Throwable ignored) {
+                BackendClient bc = BackendClient.open(ctx);
+                if (bc == null || !bc.ping()) return "NO_BACKEND";
+                try {
+                    restoreFromBackup(ctx, bc);
+                } catch (Throwable ignored) {
+                }
+                clearStamp(ctx);
+                NpkPatcher.tune = tuneOf(ctx);
+                return tick(ctx);
+            } catch (Throwable t) {
+                return "ERR:" + t.getClass().getSimpleName();
             }
-            clearStamp(ctx);
-            NpkPatcher.tune = tuneOf(ctx);
-            return tick(ctx);
-        } catch (Throwable t) {
-            return "ERR:" + t.getClass().getSimpleName();
         }
     }
 
@@ -326,17 +330,19 @@ final class GuardEngine {
     }
 
     /** 手动「还原原版」：用备份把脚本条目改回原版 */
-    static synchronized String forceRestore(Context ctx) {
-        ctx = ctx.getApplicationContext();
-        try {
-            BackendClient bc = BackendClient.open(ctx);
-            if (bc == null || !bc.ping()) return "NO_BACKEND";
-            boolean ok = restoreFromBackup(ctx, bc);
-            if (ok) clearStamp(ctx);
-            lastState = ok ? "RESTORED" : "RESTORE_FAIL";
-            return ok ? "OK" : "RESTORE_FAIL";
-        } catch (Throwable t) {
-            return "ERR:" + t.getClass().getSimpleName();
+    static String forceRestore(Context ctx) {
+        synchronized (LOCK) {
+            ctx = ctx.getApplicationContext();
+            try {
+                BackendClient bc = BackendClient.open(ctx);
+                if (bc == null || !bc.ping()) return "NO_BACKEND";
+                boolean ok = restoreFromBackup(ctx, bc);
+                if (ok) clearStamp(ctx);
+                lastState = ok ? "RESTORED" : "RESTORE_FAIL";
+                return ok ? "OK" : "RESTORE_FAIL";
+            } catch (Throwable t) {
+                return "ERR:" + t.getClass().getSimpleName();
+            }
         }
     }
 
