@@ -87,11 +87,33 @@ public final class MainActivity extends Activity {
     private Shizuku.OnRequestPermissionResultListener permListener;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
-            if (tvShizuku == null) return;
+            if (tvShizuku == null || isFinishing() || isDestroyed()) return;
             refresh();
             main.postDelayed(this, 1500L);
         }
     };
+
+    /** 后台任务提交：Activity 已销毁（exec 已 shutdownNow）时静默丢弃，不能在主线程抛 RejectedExecutionException */
+    private void runTask(Runnable r) {
+        try {
+            if (exec.isShutdown()) return;
+            exec.execute(r);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 主线程回调：Activity 已销毁时丢弃（否则回调里 refresh → exec 已关 → 崩）；回调内异常一律吞掉 */
+    private void uiPost(final Runnable r) {
+        main.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (isFinishing() || isDestroyed()) return;
+                    r.run();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
 
     private int dp(float v) {
         return (int) (getResources().getDisplayMetrics().density * v + 0.5f);
@@ -133,7 +155,7 @@ public final class MainActivity extends Activity {
         CoreBridge.startGuard(this);
         refresh();
         loadTune();
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 try {
                     CoreBridge.cleanLegacy(MainActivity.this);
@@ -152,7 +174,7 @@ public final class MainActivity extends Activity {
         }
 
         // 主动请求 Shizuku 授权：服务在跑但还没授权时直接弹请求
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 final boolean need;
                 try {
@@ -162,7 +184,7 @@ public final class MainActivity extends Activity {
                 }
                 if (need && !autoRequested) {
                     autoRequested = true;
-                    main.post(new Runnable() {
+                    uiPost(new Runnable() {
                         @Override public void run() { requestShizuku(); }
                     });
                 }
@@ -180,6 +202,7 @@ public final class MainActivity extends Activity {
             if (permListener != null) Shizuku.removeRequestPermissionResultListener(permListener);
         } catch (Throwable ignored) {
         }
+        tvShizuku = null;
         exec.shutdownNow();
         super.onDestroy();
     }
@@ -223,7 +246,7 @@ public final class MainActivity extends Activity {
     }
 
     private void loadTune() {
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 final String[] vals = new String[TUNE_KEYS.length];
                 for (int i = 0; i < TUNE_KEYS.length; i++) {
@@ -233,7 +256,7 @@ public final class MainActivity extends Activity {
                         vals[i] = TUNE_DEF[i];
                     }
                 }
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         for (int i = 0; i < vals.length; i++) {
                             curTune[i] = vals[i];
@@ -253,7 +276,7 @@ public final class MainActivity extends Activity {
         final String nv = vals[(k + 1) % vals.length];
         curTune[i] = nv;
         if (tvTune[i] != null) tvTune[i].setText(tuneShow(i, nv));
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 try {
                     CoreBridge.tuneSet(MainActivity.this, TUNE_KEYS[i], nv);
@@ -265,7 +288,7 @@ public final class MainActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
                 final String fr = res;
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         String msg = TUNE_LABELS[i] + " → " + tuneShow(i, nv);
                         if (fr != null && fr.length() > 0) msg += "（重打：" + describe(fr) + "）";
@@ -590,7 +613,7 @@ public final class MainActivity extends Activity {
 
     private void doInstallRandom() {
         Toast.makeText(this, "正在安装随机包名版本…", Toast.LENGTH_SHORT).show();
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 String err = null;
                 try {
@@ -649,7 +672,7 @@ public final class MainActivity extends Activity {
                 }
                 final String fe = err;
                 if (fe != null) {
-                    main.post(new Runnable() {
+                    uiPost(new Runnable() {
                         @Override public void run() {
                             Toast.makeText(MainActivity.this, "安装失败：" + fe, Toast.LENGTH_LONG).show();
                         }
@@ -662,10 +685,10 @@ public final class MainActivity extends Activity {
     // ---------------------------------------------------------------- 状态刷新
 
     private void refresh() {
-        if (tvShizuku == null) return;
+        if (tvShizuku == null || isFinishing() || isDestroyed()) return;
         updateShizukuStatus();
         updatePermStatus();
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 String st = null;
                 long seen = 0;
@@ -679,7 +702,7 @@ public final class MainActivity extends Activity {
                 }
                 final String fst = st;
                 final long fseen = seen;
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         lspSeen = fseen;
                         if (fst != null) applyScriptStatus(fst);
@@ -896,7 +919,7 @@ public final class MainActivity extends Activity {
     private void doActivate() {
         if (busy) return;
         setBusy(true, "正在启动后台…");
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 String r = "ERR";
                 String t = "";
@@ -916,7 +939,7 @@ public final class MainActivity extends Activity {
                 }
                 final String fr = r, ft = t;
                 final boolean fen = en;
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         setBusy(false, null);
                         String msg;
@@ -939,7 +962,7 @@ public final class MainActivity extends Activity {
     private void doStart() {
         if (busy) return;
         setBusy(true, "正在开启…");
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 String r;
                 try {
@@ -965,7 +988,7 @@ public final class MainActivity extends Activity {
                     r = "ERR";
                 }
                 final String fr = r;
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         setBusy(false, null);
                         Toast.makeText(MainActivity.this, "补丁已开启：" + describe(fr), Toast.LENGTH_LONG).show();
@@ -980,7 +1003,7 @@ public final class MainActivity extends Activity {
     private void doStop() {
         if (busy) return;
         setBusy(true, "正在停止…");
-        exec.execute(new Runnable() {
+        runTask(new Runnable() {
             @Override public void run() {
                 String r;
                 try {
@@ -997,7 +1020,7 @@ public final class MainActivity extends Activity {
                     r = "ERR";
                 }
                 final String fr = r;
-                main.post(new Runnable() {
+                uiPost(new Runnable() {
                     @Override public void run() {
                         try {
                             stopService(new Intent(MainActivity.this, GuardService.class));

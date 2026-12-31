@@ -586,6 +586,35 @@ final class NpkPatcher {
                     + "," + texBudget + "," + cullModel + "," + cullSfx + "," + lodUnit + "," + lodSkel
                     + "," + hideRole + "," + fxTransient + "," + sfxTick;
         }
+
+        /** 从 key() 的同格式串（逗号分隔 14 个整数，顺序同字段）解析；格式不对返回默认 Tune */
+        static Tune fromKey(String s) {
+            Tune t = new Tune();
+            if (s == null) return t;
+            String[] p = s.split(",");
+            if (p.length < 14) return t;
+            try {
+                int[] v = new int[14];
+                for (int i = 0; i < 14; i++) v[i] = Integer.parseInt(p[i].trim());
+                t.hdr = v[0];
+                t.msaa = v[1];
+                t.vsm = v[2];
+                t.shadowDist = v[3];
+                t.shadowFade = v[4];
+                t.texLod = v[5];
+                t.texBudget = v[6];
+                t.cullModel = v[7];
+                t.cullSfx = v[8];
+                t.lodUnit = v[9];
+                t.lodSkel = v[10];
+                t.hideRole = v[11];
+                t.fxTransient = v[12];
+                t.sfxTick = v[13];
+            } catch (Throwable e) {
+                return new Tune();
+            }
+            return t;
+        }
     }
 
     static volatile Tune tune = new Tune();
@@ -921,7 +950,7 @@ final class NpkPatcher {
                             r.renderOk = false;
                         } else if (!Arrays.equals(enc, raw)) {
                             r.changed = true;
-                            r.backups.add(new Object[]{renderOff, raw});
+                            r.backups.add(new Object[]{renderOff, raw, enc});
                             if (!dryRun) {
                                 raf.seek(renderOff);
                                 raf.write(enc);
@@ -944,7 +973,7 @@ final class NpkPatcher {
                             r.settingOk = false;
                         } else if (!Arrays.equals(enc, raw)) {
                             r.changed = true;
-                            r.backups.add(new Object[]{settingOff, raw});
+                            r.backups.add(new Object[]{settingOff, raw, enc});
                             if (!dryRun) {
                                 raf.seek(settingOff);
                                 raf.write(enc);

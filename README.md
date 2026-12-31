@@ -16,10 +16,10 @@
 
 | Release | 文件 | 说明 |
 |---|---|---|
-| [`app-v1.3`](https://github.com/FIyingcar/eggy120/releases/tag/app-v1.3)（最新） | `egg120-1.3-<随机包名>.apk` | **随机包名正式版**，推荐直接用这个 |
-| 同上 | `egg120-1.3-default.apk` | **默认包名引导版**：包内已带随机版 APK 与签名私钥，安装打开后弹窗一键装随机版（适合不想自己找文件的人；能直接下随机版就不必用它） |
+| [`app-v1.4.1`](https://github.com/FIyingcar/eggy120/releases/tag/app-v1.4.1)（最新） | `egg120-1.4.1-com.lanternember.lantern.apk` | **随机包名正式版**，推荐直接用这个（与 v1.3 同包名，可直接覆盖升级） |
+| 同上 | `egg120-1.4.1-default.apk` | **默认包名引导版**：包内已带随机版 APK 与签名私钥，安装打开后弹窗一键装随机版（适合不想自己找文件的人；能直接下随机版就不必用它） |
 
-> v1.3 新增 App 内「性能调优」面板（见下节）；`app-v1.2` 保留为上一版。
+> v1.3 新增 App 内「性能调优」面板；v1.4/1.4.1 补上 LSPosed 通道调优、更新/备份安全修复与闪退修复（见下节）。`app-v1.2` 保留为更早版本。
 
 每个 Release 都附文件 SHA-256。仓库 `main` 只放源码，`dist/` 是本地构建目录、不入库。
 
@@ -77,6 +77,23 @@ App 首页的「性能调优」卡片可以在手机上直接改渲染与剔除�
 `unpatchRender` 会按默认参数把调优一起还原）。改常量用 `Marshal` 记录的常量子对象在 pyc 缓冲区里的偏移；
 调优后 deflate 变长超过原槽位时，`encodeWithTrim` 的第三级回退会把所有 code object 的 lnotab 清零腾空间（不改变执行逻辑）。
 `GuardEngine.reapply(ctx)` 负责还原 → 清缓存戳 → 按 `.s` 里新参数重打，是本 App 内调优立即生效的入口。
+
+### v1.4 / v1.4.1：调优完善 + 更新安全 + 加固
+
+- **LSPosed 通道也吃调优参数**：回环查询（`127.0.0.1:47321`）回复从 `e=1` 扩成两行 `e=1` + `t=14个整数`（同 `Tune.key()`），
+  `LsposedHook` 每次 apply 都按 `t=` 设 `NpkPatcher.tune`，并每轮守卫比对调优串——App 里改了调优，LSPosed 通道也会自动重打。
+- **缓存戳从 SharedPreferences 挪进 `.s`（`cs` 键）**：本机 SP 不落盘，之前每次 App 重启缓存都 miss，更新期间还会每 20 秒把脚本写回一遍；
+  现在持久化生效，同一文件戳不会反复复制/重写。更新中新增 `us` 键：同一个文件戳只检查/还原一次。
+- **备份加「补丁后字节」校验（v2 格式）**：`patchFile` 的备份记录带上替换后的 `enc` 字节；还原前先比对当前文件 offset 处字节是否等于该
+  `patched`，跨版本（游戏更新换了新脚本）或旧格式备份一律不用——旧版曾可能拿上一版备份按偏移写进新文件。
+  首次从「已是补丁形态但没有备份」的文件开始时（换包/残留），先 `unpatch` 还原成原版再正常打，保证备份里存的是原版条目。
+- **更新中不再乱写**：`looksPatched` 为假（原版/更新后的新原版）时还原函数直接返回、不写文件。
+- **`.s` 防丢加固**：每次写入同时写镜像 `.t`；`.s` 丢失/为空/读异常时自动从镜像恢复；原子替换改成 renameTo 失败走 NIO `move(REPLACE_EXISTING)`，
+  不再「先 delete 再 rename」；读失败时 `put/remove` 直接放弃，不会用空表把 `.s` 覆盖成只剩一个键。
+- **修闪退（RejectedExecutionException）**：`MainActivity` 点「开始补丁/停止补丁/授权并启动」后若立刻返回/切走，Activity 销毁时 `exec.shutdownNow()`，
+  后台任务完成后的回调仍调 `refresh() → exec.execute()` 直接把主线程崩掉。现在统一走 `runTask()`（吞 Rejected）与 `uiPost()`
+  （`isFinishing()/isDestroyed()` 时丢弃回调），ticker 也加销毁判断；`onDestroy` 里把 `tvShizuku` 置空。
+- 版本 1.4（versionCode 5）→ 1.4.1（versionCode 6），默认引导版与随机版证书指纹不变（`ca342147…`），随机版保持 `com.lanternember.lantern` 可覆盖升级。
 
 ## LSPosed 模块
 

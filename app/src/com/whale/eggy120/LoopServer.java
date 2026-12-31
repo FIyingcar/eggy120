@@ -9,14 +9,18 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * 本机回环查询通道（127.0.0.1:47321）：
- * 游戏进程里的 LSPosed 通道直接连这个端口问「补丁开关开了没」并报一次「最近触发」。
+ * 游戏进程里的 LSPosed 通道直接连这个端口问「补丁开关开了没 / 性能调优参数是什么」并报一次「最近触发」。
  * 用回环 socket 是因为跨应用 ContentProvider 会被 Android 11+ 的包可见性拦住（游戏进程里报 Unknown authority），
  * 而 127.0.0.1 不受这个限制。
- * 协议：客户端发 "q\n"，服务端回 "e=1\n" 或 "e=0\n"。
- * 开关读 filesDir/.s 的 en；「最近触发」交给核心 Kv 写（同一个写入口，避免把 .s 写坏）。
+ * 协议：客户端发 "q\n"，服务端回两行：
+ *   e=1\n                        补丁开关（1 开 / 0 关）
+ *   t=1,-1,1,100,...\n           14 项调优参数（格式同 NpkPatcher.Tune.key()）
+ * 开关/调优读 filesDir/.s；「最近触发」交给核心 Kv 写（同一个写入口，避免把 .s 写坏）。
  */
 final class LoopServer {
 
@@ -24,6 +28,12 @@ final class LoopServer {
     private static final Object LOCK = new Object();
     private static boolean started = false;
     private static volatile long lastSeenWrite = 0;
+
+    /** 与 NpkPatcher.Tune 字段顺序一致的键与默认值（primary dex 不直接引核心的 Tune，写常量） */
+    private static final String[] TUNE_K = {
+            "p.hdr", "p.msaa", "p.vsm", "p.sd", "p.sf", "p.tl", "p.tb",
+            "p.cm", "p.cs", "p.lu", "p.ls", "p.hr", "p.tr", "p.st"};
+    private static final int[] TUNE_D = {1, -1, 1, 100, 100, -1, 1, 100, 100, 100, 100, 0, 1, 100};
 
     private LoopServer() {}
 
@@ -53,8 +63,14 @@ final class LoopServer {
                             String req = n > 0 ? new String(buf, 0, n, "UTF-8").trim() : "";
                             if (req.startsWith("q")) {
                                 int e = queryEnabled(app) ? 1 : 0;
+                                StringBuilder sb = new StringBuilder();
+                                sb.append("e=").append(e).append('\n');
+                                try {
+                                    sb.append("t=").append(tuneSpec(app)).append('\n');
+                                } catch (Throwable ignored) {
+                                }
                                 OutputStream out = s.getOutputStream();
-                                out.write(("e=" + e + "\n").getBytes("UTF-8"));
+                                out.write(sb.toString().getBytes("UTF-8"));
                                 out.flush();
                             }
                         } catch (Throwable ignored) {
@@ -98,18 +114,50 @@ final class LoopServer {
     }
 
     private static boolean readEnabled(Context c) {
-        File f = new File(c.getFilesDir(), ".s");
+        return "1".equals(readKv(c).get("en"));
+    }
+
+    /** 调优参数串（与 NpkPatcher.Tune.key() 同格式），给游戏进程里的 LSPosed 通道读 */
+    static String tuneSpec(Context c) {
+        Map<String, String> m = readKv(c);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < TUNE_K.length; i++) {
+            if (i > 0) sb.append(',');
+            int v = TUNE_D[i];
+            String sv = m.get(TUNE_K[i]);
+            if (sv != null) {
+                try {
+                    v = Integer.parseInt(sv);
+                } catch (Throwable ignored) {
+                }
+            }
+            sb.append(v);
+        }
+        return sb.toString();
+    }
+
+    private static Map<String, String> readKv(Context c) {
+        Map<String, String> m = readKvFile(new File(c.getFilesDir(), ".s"));
+        if (m.isEmpty()) {
+            Map<String, String> b = readKvFile(new File(c.getFilesDir(), ".t"));
+            if (!b.isEmpty()) return b;
+        }
+        return m;
+    }
+
+    private static Map<String, String> readKvFile(File f) {
+        Map<String, String> m = new HashMap<>();
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                if (f.exists()) {
-                    byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
-                    for (String ln : new String(b, "UTF-8").split("\n")) {
-                        int i = ln.indexOf('=');
-                        if (i <= 0) continue;
-                        if ("en".equals(ln.substring(0, i))) return "1".equals(ln.substring(i + 1).trim());
-                    }
-                    return false;
+                if (!f.exists()) return m;
+                byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+                m.clear();
+                for (String ln : new String(b, "UTF-8").split("\n")) {
+                    int i = ln.indexOf('=');
+                    if (i <= 0) continue;
+                    m.put(ln.substring(0, i).trim(), ln.substring(i + 1).trim());
                 }
+                return m;
             } catch (Throwable ignored) {
             }
             try {
@@ -118,6 +166,6 @@ final class LoopServer {
                 break;
             }
         }
-        return false;
+        return m;
     }
 }

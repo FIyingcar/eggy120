@@ -17,7 +17,7 @@ final class GuardEngine {
     static final String GAME_PKG = "com.netease.party";
     static final String SCRIPT = "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/Documents/script.npk";
     static final String GAME_LOG = "/sdcard/Android/data/" + GAME_PKG + "/files/NeoX/log.txt";
-    static final String CACHE_VER = "v3";
+    static final String CACHE_VER = "v4";
     private static final int LOG_TAIL_BYTES = 32768;
 
     static volatile String lastState = "IDLE";
@@ -76,7 +76,9 @@ final class GuardEngine {
     }
 
     static String cachedStamp(Context ctx) {
-        return ctx.getSharedPreferences("st", Context.MODE_PRIVATE).getString("s4", "");
+        // 缓存戳存 .s（Kv）：SharedPreferences 在本机不落盘，App 进程一重起缓存就空了，
+        // 会导致每轮 tick 都重新复制 60MB 解析、更新期间每 20 秒重写一次脚本。
+        return Kv.get(ctx, "cs", "");
     }
 
     static boolean cacheHit(Context ctx, String stamp) {
@@ -84,8 +86,16 @@ final class GuardEngine {
     }
 
     private static void saveStamp(Context ctx, String stamp) {
-        ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit()
-                .putString("s4", CACHE_VER + " " + stamp + " " + tuneOf(ctx).key()).commit();
+        Kv.put(ctx, "cs", CACHE_VER + " " + stamp + " " + tuneOf(ctx).key());
+    }
+
+    /** 记住「这个文件戳已经确认过（原版/无需再动）」，更新期间同一文件戳不再重复复制检查 */
+    private static void rememberUntouched(Context ctx, BackendClient bc) {
+        try {
+            long[] st = bc.stat(SCRIPT);
+            if (st != null) Kv.put(ctx, "us", stampOf(st));
+        } catch (Throwable ignored) {
+        }
     }
 
     // ------------------------------------------------ 性能调优参数（存 .s，前缀 p.）
@@ -148,7 +158,7 @@ final class GuardEngine {
     }
 
     private static void clearStamp(Context ctx) {
-        ctx.getSharedPreferences("st", Context.MODE_PRIVATE).edit().remove("s4").commit();
+        Kv.put(ctx, "cs", "");
     }
 
     /** 轻量状态（不复制整包）：PATCHED / UNPATCHED / STOPPED / NO_BACKEND / NO_SCRIPT */
@@ -221,11 +231,15 @@ final class GuardEngine {
                 boolean ok = restoreFromBackup(ctx, bc);
                 clearStamp(ctx);
                 bc.rm(new File(bc.workRoot, "cur.bin").getAbsolutePath());
+                rememberUntouched(ctx, bc);
                 return ok ? "UPDATING_RESTORED" : "UPDATING_NO_BACKUP";
             }
             // 没有 cache 戳：可能是原版，也可能是 LSPosed 通道打的补丁（不走 App 的 cache）。
-            // restoreFromBackup 对原版返回 false（不会写文件），对补丁版会还原。
+            // 对同一个文件戳只检查/还原一次（结果记在 .s 的 us 键），更新期间不反复复制 60MB；
+            // 文件若是更新后的新原版，restoreFromBackup 看 looksPatched=false 直接返回，不写文件。
+            if (stamp.equals(Kv.get(ctx, "us", ""))) return "UPDATING";
             boolean restored = restoreFromBackup(ctx, bc);
+            rememberUntouched(ctx, bc);
             return restored ? "UPDATING_RESTORED" : "UPDATING";
         }
 
@@ -239,6 +253,24 @@ final class GuardEngine {
         if (!bc.copy(SCRIPT, cur.getAbsolutePath())) return "COPY_FAIL";
         if (!cur.exists()) return "COPY_FAIL";
 
+        Locker locker = new Locker(ctx);
+        boolean keepBackup = false;
+        try {
+            // 副本已是补丁形态时：
+            //  - 现有备份正好对应这个补丁文件（patched 字节校验通过）→ 保留备份（里面是原版条目），
+            //    这次 patch 只是调优变了，绝不能拿补丁版条目覆盖备份；
+            //  - 否则（无备份 / 旧版本备份 / 别处打的补丁）→ 先反向还原成原版再打，让本次记的备份条目是原版。
+            if (NpkPatcher.looksPatched(cur)) {
+                keepBackup = backupMatches(cur, locker.loadBackups());
+                if (!keepBackup) {
+                    NpkPatcher.tune = new NpkPatcher.Tune();
+                    if (!NpkPatcher.unpatchFile(cur)) { cur.delete(); return "PATCH_ERR"; }
+                }
+            }
+        } catch (Throwable t) {
+            cur.delete();
+            return "PATCH_ERR";
+        }
         NpkPatcher.tune = tuneOf(ctx);
         NpkPatcher.Result r;
         try {
@@ -277,11 +309,12 @@ final class GuardEngine {
         }
 
         // 真正改了条目：先存加密备份（被改条目的原始加密字节）
-        Locker locker = new Locker(ctx);
-        boolean backed = locker.storeBackups(stamp, r.backups);
-        if (!backed) {
-            cur.delete();
-            return "BACKUP_FAIL";
+        if (!keepBackup) {
+            boolean backed = locker.storeBackups(stamp, r.backups);
+            if (!backed) {
+                cur.delete();
+                return "BACKUP_FAIL";
+            }
         }
         boolean wrote = bc.copy(cur.getAbsolutePath(), SCRIPT);
         cur.delete();
@@ -307,14 +340,21 @@ final class GuardEngine {
         }
     }
 
-    /** 把脚本里的补丁回退成原版：优先用加密备份的原条目字节；没有备份（比如 LSPosed 通道打的补丁）就反向还原 */
+    /**
+     * 把脚本里的补丁回退成原版。
+     *  - 先看当前文件是否还是补丁形态（looksPatched）：已是原版 / 更新后的新原版 → 不碰文件，直接 false；
+     *  - 备份的 patched 字节校验通过（备份确实对应这个补丁文件）→ 按偏移写回原版条目（字节精确）；
+     *  - 否则（无备份 / 旧版本备份 / LSPosed 通道打的补丁）→ unpatch 反向还原（逻辑等价，不保证行号表字节一致）。
+     * 绝不能拿旧版本的备份去写新版本的脚本：所以备份必须先过 backupMatches 校验。
+     */
     static boolean restoreFromBackup(Context ctx, BackendClient bc) {
-        Locker.BackupData bd = new Locker(ctx).loadBackups();
         File rf = new File(bc.workRoot, "r.bin");
         readAndDel(bc, rf);
         if (!bc.copy(SCRIPT, rf.getAbsolutePath())) return false;
         try {
-            if (bd != null && !bd.entries.isEmpty()) {
+            if (!NpkPatcher.looksPatched(rf)) return false;
+            Locker.BackupData bd = new Locker(ctx).loadBackups();
+            if (backupMatches(rf, bd)) {
                 RandomAccessFile raf = new RandomAccessFile(rf, "rw");
                 try {
                     long len = raf.length();
@@ -339,6 +379,39 @@ final class GuardEngine {
             return false;
         } finally {
             rf.delete();
+        }
+    }
+
+    /**
+     * 备份是否对应当前文件：备份里每个被改条目在 offset 处的字节，必须等于打补丁后的字节（patched）。
+     * 跨版本（游戏更新换了新脚本）或旧格式备份（没有 patched 字段）一律返回 false。
+     */
+    static boolean backupMatches(File f, Locker.BackupData bd) {
+        if (bd == null || bd.entries.isEmpty()) return false;
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(f, "r");
+            long len = raf.length();
+            for (Object[] e : bd.entries) {
+                if (e.length < 3 || !(e[2] instanceof byte[])) return false;
+                int off = ((Integer) e[0]).intValue();
+                byte[] orig = (byte[]) e[1];
+                byte[] pat = (byte[]) e[2];
+                if (orig == null || pat == null || pat.length != orig.length) return false;
+                if (off < 0 || (long) off + pat.length > len) return false;
+                byte[] cur = new byte[pat.length];
+                raf.seek(off);
+                raf.readFully(cur);
+                if (!java.util.Arrays.equals(cur, pat)) return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (raf != null) try {
+                raf.close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 

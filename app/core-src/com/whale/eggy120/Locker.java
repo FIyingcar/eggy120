@@ -336,14 +336,21 @@ final class Locker {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bos);
             out.writeInt(MAGIC_BACKUP);
-            out.writeInt(1);
+            out.writeInt(2); // v2：每条多存「打补丁后的条目字节」，还原前用来校验备份是否对应当前文件
             out.writeInt(backups.size());
             for (Object[] e : backups) {
                 int off = ((Integer) e[0]).intValue();
                 byte[] dat = (byte[]) e[1];
+                byte[] pat = (e.length > 2 && e[2] instanceof byte[]) ? (byte[]) e[2] : null;
                 out.writeInt(off);
                 out.writeInt(dat.length);
                 out.write(dat);
+                if (pat != null && pat.length == dat.length) {
+                    out.writeInt(pat.length);
+                    out.write(pat);
+                } else {
+                    out.writeInt(0);
+                }
             }
             out.flush();
             byte[] plain = bos.toByteArray();
@@ -387,7 +394,7 @@ final class Locker {
             DataInputStream din = new DataInputStream(new ByteArrayInputStream(dec));
             if (din.readInt() != MAGIC_BACKUP) return null;
             int v = din.readInt();
-            if (v != 1) return null;
+            if (v != 1 && v != 2) return null;
             int n = din.readInt();
             if (n <= 0 || n > 16) return null;
             BackupData bd = new BackupData();
@@ -397,7 +404,17 @@ final class Locker {
                 if (off < 0 || len <= 0 || len > (1 << 24)) return null;
                 byte[] dat = new byte[len];
                 din.readFully(dat);
-                bd.entries.add(new Object[]{off, dat});
+                byte[] pat = null;
+                if (v >= 2) {
+                    int plen = din.readInt();
+                    if (plen < 0 || plen > (1 << 24)) return null;
+                    if (plen > 0) {
+                        if (plen != len) return null;
+                        pat = new byte[plen];
+                        din.readFully(pat);
+                    }
+                }
+                bd.entries.add(pat != null ? new Object[]{off, dat, pat} : new Object[]{off, dat});
             }
             return bd;
         } catch (Throwable t) {

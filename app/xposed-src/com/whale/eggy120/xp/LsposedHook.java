@@ -37,6 +37,10 @@ public final class LsposedHook {
 
     private static volatile boolean done = false;
     private static volatile String guardStamp = null;
+    /** 最近一次问到的调优参数串（t= 行，格式同 NpkPatcher.Tune.key()）；App 那边改了调优会变 */
+    private static volatile String lastTuneSpec = null;
+    /** 上一次实际应用的调优参数串：变了说明用户在 App 里改了调优，要重新 apply 一次 */
+    private static volatile String guardTune = null;
     /** 最近一次成功问到的开关值；App 短暂失联（90 秒内）时沿用，避免守卫误判成「关」把补丁还原掉 */
     private static volatile int lastKnown = -1;
     private static volatile long lastOkAt = 0L;
@@ -139,6 +143,12 @@ public final class LsposedHook {
                 int st = queryState(ctx);
                 if (st == 0) return; // 用户点了「停止补丁」：App 已还原原版，守卫退出
                 if (st < 0) continue;
+                // App 里改了调优：强制下一轮 apply 按新参数重打一次（与 120 帧补丁同一套守卫/缓存逻辑）
+                String ts = lastTuneSpec;
+                if (ts != null && !ts.equals(guardTune)) {
+                    guardTune = ts;
+                    guardStamp = null;
+                }
                 File f = findScript();
                 if (f == null) continue;
                 if (isBusy(f)) {
@@ -164,6 +174,8 @@ public final class LsposedHook {
     /** 原地补丁（无临时文件、无备份、无 cache）：0=完成/已是最新，1=4 点全失（停手），2=失败 */
     private static int apply(File f) {
         try {
+            // 调优参数来自 App 的回环回复（t= 行）；拿不到就用默认（等于游戏原版行为）
+            NpkPatcher.tune = NpkPatcher.Tune.fromKey(lastTuneSpec);
             NpkPatcher.Result dry = NpkPatcher.patchFile(f, true);
             if (dry == null) return 2;
             if (dry.foundPoints == 0) return 1;
@@ -251,11 +263,21 @@ public final class LsposedHook {
             String req = "q\n";
             s.getOutputStream().write(req.getBytes("UTF-8"));
             s.getOutputStream().flush();
-            byte[] buf = new byte[32];
+            byte[] buf = new byte[256];
             int n = s.getInputStream().read(buf);
             if (n > 0) {
-                String r = new String(buf, 0, n, "UTF-8").trim();
-                if (r.startsWith("e=")) return "1".equals(r.substring(2)) ? 1 : 0;
+                String r = new String(buf, 0, n, "UTF-8");
+                int e = -1;
+                for (String ln : r.split("\n")) {
+                    ln = ln.trim();
+                    if (ln.startsWith("e=")) {
+                        e = "1".equals(ln.substring(2).trim()) ? 1 : 0;
+                    } else if (ln.startsWith("t=")) {
+                        String t = ln.substring(2).trim();
+                        if (t.length() > 0) lastTuneSpec = t;
+                    }
+                }
+                return e;
             }
         } catch (Throwable t) {
         } finally {
