@@ -16,10 +16,10 @@
 
 | Release | 文件 | 说明 |
 |---|---|---|
-| [`app-v1.4.1`](https://github.com/FIyingcar/eggy120/releases/tag/app-v1.4.1)（最新） | `egg120-1.4.1-com.lanternember.lantern.apk` | **随机包名正式版**，推荐直接用这个（与 v1.3 同包名，可直接覆盖升级） |
-| 同上 | `egg120-1.4.1-default.apk` | **默认包名引导版**：包内已带随机版 APK 与签名私钥，安装打开后弹窗一键装随机版（适合不想自己找文件的人；能直接下随机版就不必用它） |
+| [`app-v1.4.2`](https://github.com/FIyingcar/eggy120/releases/tag/app-v1.4.2)（最新） | `egg120-1.4.2-com.lanternember.lantern.apk` | **随机包名正式版**，推荐直接用这个（与 v1.3 同包名，可直接覆盖升级） |
+| 同上 | `egg120-1.4.2-default.apk` | **默认包名引导版**：包内已带随机版 APK 与签名私钥，安装打开后弹窗一键装随机版（适合不想自己找文件的人；能直接下随机版就不必用它） |
 
-> v1.3 新增 App 内「性能调优」面板；v1.4/1.4.1 补上 LSPosed 通道调优、更新/备份安全修复与闪退修复（见下节）。`app-v1.2` 保留为更早版本。
+> v1.3 新增 App 内「性能调优」面板；v1.4/1.4.1 补上 LSPosed 通道调优、更新/备份安全修复与闪退修复；v1.4.2 修 LSPosed 通道启动卡顿与调优改参弹 Toast（见下节）。`app-v1.2` 保留为更早版本。
 
 每个 Release 都附文件 SHA-256。仓库 `main` 只放源码，`dist/` 是本地构建目录、不入库。
 
@@ -94,6 +94,16 @@ App 首页的「性能调优」卡片可以在手机上直接改渲染与剔除�
   后台任务完成后的回调仍调 `refresh() → exec.execute()` 直接把主线程崩掉。现在统一走 `runTask()`（吞 Rejected）与 `uiPost()`
   （`isFinishing()/isDestroyed()` 时丢弃回调），ticker 也加销毁判断；`onDestroy` 里把 `tvShizuku` 置空。
 - 版本 1.4（versionCode 5）→ 1.4.1（versionCode 6），默认引导版与随机版证书指纹不变（`ca342147…`），随机版保持 `com.lanternember.lantern` 可覆盖升级。
+
+### v1.4.2：LSPosed 通道不再阻塞游戏启动 + 调优改参静默
+
+- **LSPosed 通道异步化**：入口原在游戏 `Application.onCreate` 主线程里同步查开关 + `apply`（整包解析 75MB 脚本，必要时还要就地改写），
+  启动会被卡住数秒（实测一次启动日志停滞 1 分半并伴随游戏 Crash Hunter 事件）。现在 hook 回调只起后台线程 `e120boot`，
+  主线程立刻返回；后台通常 1~3 秒完成，仍赶在游戏读取脚本前。
+- **快路径（`c=` 行）**：回环回复追加 `c=<App 的缓存戳>`；脚本文件戳与调优串和 App 的 `cs` 戳一致时，LSPosed 通道直接跳过整包解析进守卫
+  （实测 `state=1 → fastpath` 约 40ms）。仍保留原有整包校验/重打作为慢路径兜底。
+- **调优改参不再弹 Toast**：点某项切换后自动重打静默完成（界面数值立即更新），只有重打异常才提示一次。
+- 版本 1.4.2（versionCode 7），包名/签名不变，可直接覆盖升级。
 
 ## LSPosed 模块
 

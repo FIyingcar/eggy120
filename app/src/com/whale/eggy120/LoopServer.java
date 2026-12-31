@@ -69,6 +69,12 @@ final class LoopServer {
                                     sb.append("t=").append(tuneSpec(app)).append('\n');
                                 } catch (Throwable ignored) {
                                 }
+                                try {
+                                    // c= 行：App 的缓存戳（"v4 <mtime> <size> <tune>"）。游戏进程里的 LSPosed 通道用它判断
+                                    // 「磁盘上的补丁已经是最新调优结果」，命中就跳过对 75MB 脚本的整包解析。
+                                    sb.append("c=").append(readKv(app).getOrDefault("cs", "")).append('\n');
+                                } catch (Throwable ignored) {
+                                }
                                 OutputStream out = s.getOutputStream();
                                 out.write(sb.toString().getBytes("UTF-8"));
                                 out.flush();

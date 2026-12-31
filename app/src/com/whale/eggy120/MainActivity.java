@@ -290,9 +290,12 @@ public final class MainActivity extends Activity {
                 final String fr = res;
                 uiPost(new Runnable() {
                     @Override public void run() {
-                        String msg = TUNE_LABELS[i] + " → " + tuneShow(i, nv);
-                        if (fr != null && fr.length() > 0) msg += "（重打：" + describe(fr) + "）";
-                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                        // 自动重打静默完成，不弹 Toast（用户嫌弹窗）；只有重打异常才提示
+                        if (fr != null && fr.length() > 0 && !isFine(fr)) {
+                            Toast.makeText(MainActivity.this,
+                                    TUNE_LABELS[i] + " → " + tuneShow(i, nv) + "（重打异常：" + describe(fr) + "）",
+                                    Toast.LENGTH_LONG).show();
+                        }
                         refresh();
                     }
                 });
@@ -1131,6 +1134,11 @@ public final class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- 结果文案
+
+    /** 调优改参数触发的自动重打：这些返回都算正常完成，静默处理不弹提示 */
+    private static boolean isFine(String r) {
+        return "PATCHED".equals(r) || "OK_CACHED".equals(r) || "ALREADY_PATCHED".equals(r) || "RESTORED".equals(r);
+    }
 
     private static String describe(String r) {
         if (r == null) return "失败";

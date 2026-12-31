@@ -39,6 +39,8 @@ public final class LsposedHook {
     private static volatile String guardStamp = null;
     /** 最近一次问到的调优参数串（t= 行，格式同 NpkPatcher.Tune.key()）；App 那边改了调优会变 */
     private static volatile String lastTuneSpec = null;
+    /** App 回复的缓存戳（c= 行："v4 <mtime> <size> <tune>"）；与当前脚本文件戳+调优串一致时说明磁盘上已是最新补丁 */
+    private static volatile String lastCs = null;
     /** 上一次实际应用的调优参数串：变了说明用户在 App 里改了调优，要重新 apply 一次 */
     private static volatile String guardTune = null;
     /** 最近一次成功问到的开关值；App 短暂失联（90 秒内）时沿用，避免守卫误判成「关」把补丁还原掉 */
@@ -61,12 +63,25 @@ public final class LsposedHook {
                             try {
                                 XposedBridge.log("e120dbg hook fired this=" + (param == null ? "null" : String.valueOf(param.thisObject)));
                                 if (param == null || !(param.thisObject instanceof Context)) return;
-                                Context ctx = (Context) param.thisObject;
+                                final Context ctx = (Context) param.thisObject;
                                 synchronized (LsposedHook.class) {
                                     if (done) return;
                                     done = true;
                                 }
-                                run(ctx);
+                                // 这里还在游戏主线程（Application.onCreate 里），绝不做重活：
+                                // 解析/改写 75MB 脚本要好几秒，同步跑会把游戏启动卡住（曾触发 Crash Hunter 事件、启动停滞）。
+                                // 整段 run() 丢到后台线程；后台通常 1~3 秒内干完，仍赶在 NeoX native 初始化读脚本之前。
+                                Thread boot = new Thread(new Runnable() {
+                                    @Override public void run() {
+                                        try {
+                                            LsposedHook.run(ctx);
+                                        } catch (Throwable t) {
+                                            XposedBridge.log("e120dbg run err: " + t);
+                                        }
+                                    }
+                                }, "e120boot");
+                                boot.setDaemon(true);
+                                boot.start();
                             } catch (Throwable t) {
                                 XposedBridge.log("e120dbg hook err: " + t);
                             }
@@ -99,8 +114,18 @@ public final class LsposedHook {
                 if (looksPatched(f)) safeUnpatch(f);
                 return;
             }
+            // 快路径：App 通道刚把脚本打成本调优对应的补丁（cs 戳 = 文件 mtime+size+调优串），
+            // 磁盘上的补丁已经是最新结果，不用再整包解析 75MB 脚本，直接进守卫。
+            if (cacheMatches(f)) {
+                guardTune = lastTuneSpec;
+                guardStamp = stamp(f);
+                XposedBridge.log("e120dbg fastpath");
+                startWorker(ctx, false);
+                return;
+            }
             int r = apply(f);
             if (r == 1) return; // 4 个补丁点全丢：停手
+            guardTune = lastTuneSpec;
             startWorker(ctx, false);
         } catch (Throwable ignored) {
         }
@@ -263,11 +288,12 @@ public final class LsposedHook {
             String req = "q\n";
             s.getOutputStream().write(req.getBytes("UTF-8"));
             s.getOutputStream().flush();
-            byte[] buf = new byte[256];
+            byte[] buf = new byte[512];
             int n = s.getInputStream().read(buf);
             if (n > 0) {
                 String r = new String(buf, 0, n, "UTF-8");
                 int e = -1;
+                lastCs = null;
                 for (String ln : r.split("\n")) {
                     ln = ln.trim();
                     if (ln.startsWith("e=")) {
@@ -275,6 +301,8 @@ public final class LsposedHook {
                     } else if (ln.startsWith("t=")) {
                         String t = ln.substring(2).trim();
                         if (t.length() > 0) lastTuneSpec = t;
+                    } else if (ln.startsWith("c=")) {
+                        lastCs = ln.substring(2).trim();
                     }
                 }
                 return e;
@@ -304,6 +332,21 @@ public final class LsposedHook {
 
     private static String stamp(File f) {
         return f.lastModified() + " " + f.length();
+    }
+
+    /** App 的 cs 缓存戳（"v4 <mtime> <size> <tune>"）是否正好对应这个脚本文件与当前调优串 */
+    private static boolean cacheMatches(File f) {
+        try {
+            String cs = lastCs, ts = lastTuneSpec;
+            if (cs == null || ts == null || ts.length() == 0) return false;
+            String[] p = cs.trim().split(" ");
+            if (p.length < 4 || !"v4".equals(p[0])) return false;
+            if (!p[1].equals(String.valueOf(f.lastModified()))) return false;
+            if (!p[2].equals(String.valueOf(f.length()))) return false;
+            return p[3].equals(ts);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static boolean isBusy(File script) {
